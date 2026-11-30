@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0BB89B">
+<title>찾아PING</title>
+<meta name="description" content="잃어버린 물건과 반려동물을, 동네 사람들의 목격핑과 AI 매칭으로 찾아요.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand">찾아<b>PING</b></div>
+    <div class="loc" id="locLabel">📍 위치 확인 중…</div>
+    <button class="icon-btn" id="bellBtn" aria-label="AI 매칭 알림">🔔<span class="badge hidden" id="bellBadge">0</span></button>
+  </header>
+  <div class="mode-banner hidden" id="modeBanner"></div>
+
+  <main class="screens">
+    <section class="screen on" id="s-map">
+      <div id="map"></div>
+      <div class="map-top">
+        <button class="pill" id="filterBtn">⚙︎ 필터<span class="badge hidden" id="filterCount"></span></button>
+        <div class="seg" id="typeSeg">
+          <button data-v="all" class="on">전체</button>
+          <button data-v="lost">분실핑</button>
+          <button data-v="sight">목격핑</button>
+        </div>
+      </div>
+      <div class="map-side">
+        <button class="icon-btn" id="locateBtn" aria-label="내 위치로">🎯</button>
+      </div>
+      <div class="fabs" id="fabs">
+        <button class="fab lost" id="fabLost">🔎 잃어버렸어요</button>
+        <button class="fab sight" id="fabSight">📷 목격핑 올리기</button>
+      </div>
+      <div class="drawer"><div class="cards" id="cards"></div></div>
+      <div class="crosshair hidden" id="crosshair">📍</div>
+      <div class="picker-bar hidden" id="pickerBar">
+        <div style="font-size:13px;margin-bottom:8px">지도를 움직여 핀 끝을 정확한 위치에 맞춰주세요</div>
+        <div class="btns"><button class="btn ghost" id="pickCancel">취소</button><button class="btn" id="pickOk">이 위치로</button></div>
+      </div>
+    </section>
+
+    <section class="screen" id="s-feed">
+      <div class="section">
+        <h2 class="h">찾아요 게시판</h2>
+        <p class="sub">잃어버린 사람들이 올린 분실핑이에요. 비슷한 걸 봤다면 목격핑을 남겨주세요.</p>
+        <input class="search" id="feedSearch" placeholder="검색 (예: 에어팟, 갈색 지갑, 강아지)">
+        <div class="chips" id="feedSort" style="margin-bottom:10px">
+          <button class="chip on" data-v="new">최신순</button>
+          <button class="chip" data-v="near">가까운순</button>
+          <button class="chip" data-v="reward">사례금순</button>
+        </div>
+        <div id="feedList"></div>
+      </div>
+    </section>
+
+    <section class="screen" id="s-chat">
+      <div class="section">
+        <h2 class="h">채팅</h2>
+        <p class="sub">AI 매칭으로 연결된 상대와 대화하고 사례금을 전달해요.</p>
+        <div id="chatList"></div>
+      </div>
+    </section>
+
+    <section class="screen" id="s-me">
+      <div class="section">
+        <h2 class="h">마이</h2>
+        <label class="f">닉네임</label>
+        <div class="btns" style="align-items:center"><input class="in" id="nickInput" maxlength="12"><button class="btn" id="nickSave" style="margin:0;width:auto;padding:12px 16px">저장</button></div>
+        <div class="stat" style="margin-top:14px" id="myStats"></div>
+        <h3 class="h" style="font-size:19px">내가 올린 핑</h3>
+        <div id="myList"></div>
+        <h3 class="h" style="font-size:19px">우리 동네 파인더 랭킹</h3>
+        <div id="rankList"></div>
+        <a class="btn ghost hidden" id="feedbackLink" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none">📝 테스트 피드백 남기기</a>
+        <p class="meta" style="margin-top:14px">사례금 송금은 아직 실제 결제와 연결되지 않은 시뮬레이션이에요. 사진은 공개되니 얼굴·카드번호가 보이지 않게 찍어주세요.</p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs" id="tabs">
+    <button data-s="s-map" class="on"><span>🗺️</span>지도</button>
+    <button data-s="s-feed"><span>📋</span>찾아요</button>
+    <button data-s="s-chat"><span>💬</span>채팅<i class="badge hidden" id="chatBadge" style="top:4px;right:28%"></i></button>
+    <button data-s="s-me"><span>🙂</span>마이</button>
+  </nav>
+</div>
+<div id="sheetRoot"></div>
+<input type="file" accept="image/*" id="fileInput" class="hidden">
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

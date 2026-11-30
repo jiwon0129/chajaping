@@ -1,0 +1,565 @@
+// 찾아PING v3 — 실제 지도(OpenStreetMap) + Supabase 공유 DB + Gemini AI(Edge Function)
+const C = window.CHAJAPING_CONFIG || {};
+const LIVE = !!(C.SUPABASE_URL && C.SUPABASE_ANON_KEY);
+const CENTER = C.DEFAULT_CENTER || [37.46, 126.952];
+
+const CATS = [["지갑","👛"],["휴대폰","📱"],["이어폰","🎧"],["가방","🎒"],["열쇠","🔑"],["카드/신분증","💳"],["우산","☂️"],["의류","🧥"],["전자기기","💻"],["강아지","🐶"],["고양이","🐱"],["기타","📦"]];
+const COLORS = [["검정","#222"],["흰색","#fff"],["회색","#999"],["갈색","#8B5A2B"],["베이지","#E3D3B0"],["빨강","#D33"],["주황","#F08A24"],["노랑","#F2C531"],["초록","#3A9A4A"],["파랑","#2F6FE0"],["남색","#23306B"],["보라","#7A4BC2"],["분홍","#F08DB2"],["은색","#C8CCD0"],["금색","#C9A23A"],["기타","linear-gradient(45deg,#f66,#6cf)"]];
+const PETS = ["강아지","고양이"];
+const emoji = c => (CATS.find(x => x[0] === c) || CATS[11])[1];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, ch => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" })[ch]);
+const safeUrl = u => (typeof u === "string" && (u.startsWith("https://") || u.startsWith("data:image/"))) ? u : "";
+const $ = s => document.querySelector(s);
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+
+const state = {
+  me: { id: null, nick: store.get("cp_nick", "") },
+  pings: [], matches: [], pos: null, placeLabel: "",
+  filter: { type: "all", cats: new Set(), colors: new Set(), days: 0 },
+  feedSort: "new", openChat: null, route: null, lastSeen: store.get("cp_seen", 0),
+};
+
+/* ---------------- helpers ---------------- */
+function km(a, b) {
+  const R = 6371, r = d => d * Math.PI / 180;
+  const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const here = () => state.pos || (map ? { lat: map.getCenter().lat, lng: map.getCenter().lng } : { lat: CENTER[0], lng: CENTER[1] });
+const dist = p => { const d = km(here(), p); return d < 1 ? Math.round(d * 1000) + "m" : d.toFixed(1) + "km"; };
+function ago(t) {
+  const m = (Date.now() - new Date(t).getTime()) / 6e4;
+  if (m < 1) return "방금"; if (m < 60) return Math.floor(m) + "분 전";
+  if (m < 1440) return Math.floor(m / 60) + "시간 전"; return Math.floor(m / 1440) + "일 전";
+}
+const won = n => Number(n || 0).toLocaleString("ko-KR") + "원";
+let toastT;
+function toast(msg, ms = 2600) {
+  document.querySelectorAll(".toast").forEach(t => t.remove());
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t);
+  clearTimeout(toastT); toastT = setTimeout(() => t.remove(), ms);
+}
+const byId = id => state.pings.find(p => p.id === id);
+const mine = p => p && p.owner_id === state.me.id;
+const myMatch = m => mine(byId(m.lost_id)) || mine(byId(m.sight_id));
+function ruleScore(a, b) { // 서버와 같은 규칙 (데모 모드용)
+  let s = 0;
+  if (a.category === b.category) s += 40;
+  else if (a.category === "기타" || b.category === "기타") s += 15;
+  else if (PETS.includes(a.category) !== PETS.includes(b.category)) return 0;
+  if (a.color && a.color === b.color) s += 20; else if (!a.color || !b.color || a.color === "기타" || b.color === "기타") s += 8;
+  const d = km(a, b), max = PETS.includes(a.category) ? 5 : 2; if (d > max) return 0;
+  s += Math.round(25 * (1 - d / max));
+  const lost = a.type === "lost" ? a : b, sight = a.type === "lost" ? b : a;
+  const h = (new Date(sight.happened_at || sight.created_at) - new Date(lost.happened_at || lost.created_at)) / 36e5;
+  if (h < -48) return 0; s += h <= 72 ? 15 : h <= 336 ? 8 : 0;
+  return s;
+}
+
+/* ---------------- API: live (Supabase) / demo (local) ---------------- */
+function liveApi() {
+  let sb;
+  return {
+    async init() {
+      const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2.45.4");
+      sb = createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY);
+      let { data: { session } } = await sb.auth.getSession();
+      if (!session) {
+        const { data, error } = await sb.auth.signInAnonymously();
+        if (error) throw new Error("익명 로그인 실패: Supabase에서 Anonymous sign-ins를 켜주세요");
+        session = data.session;
+      }
+      return session.user.id;
+    },
+    async pings() { const { data, error } = await sb.from("pings").select("*").order("created_at", { ascending: false }).limit(800); if (error) throw error; return data; },
+    async matches() { const { data } = await sb.from("matches").select("*").order("created_at", { ascending: false }).limit(800); return data || []; },
+    async upload(blob) {
+      const path = `${state.me.id}/${Date.now()}.jpg`;
+      const { error } = await sb.storage.from("photos").upload(path, blob, { contentType: "image/jpeg" });
+      if (error) throw error;
+      return sb.storage.from("photos").getPublicUrl(path).data.publicUrl;
+    },
+    async create(row) { const { data, error } = await sb.from("pings").insert(row).select().single(); if (error) throw error; return data; },
+    async update(id, patch) { const { error } = await sb.from("pings").update(patch).eq("id", id); if (error) throw error; },
+    async remove(id) { const { error } = await sb.from("pings").delete().eq("id", id); if (error) throw error; },
+    async analyze(b64, type) { const { data, error } = await sb.functions.invoke("ai", { body: { action: "analyze", image: b64, type } }); if (error || data?.error) throw new Error(data?.error || error.message); return data; },
+    async match(id) { const { data, error } = await sb.functions.invoke("ai", { body: { action: "match", ping_id: id } }); if (error || data?.error) throw new Error(data?.error || error.message); return data; },
+    async verdict(id, v) { const { error } = await sb.from("matches").update({ verdict: v, verdict_by: state.me.id }).eq("id", id); if (error) throw error; },
+    async messages(mid) { const { data } = await sb.from("messages").select("*").eq("match_id", mid).order("created_at"); return data || []; },
+    async send(mid, body, kind = "text") { const { error } = await sb.from("messages").insert({ match_id: mid, body, kind, nickname: state.me.nick || "익명" }); if (error) throw error; },
+    async ranking() { const { data } = await sb.from("ranking").select("*"); return data || []; },
+    log(name, meta) { sb.from("events").insert({ name, meta }).then(() => {}); },
+    subscribe(h) {
+      sb.channel("all")
+        .on("postgres_changes", { event: "*", schema: "public", table: "pings" }, h.ping)
+        .on("postgres_changes", { event: "*", schema: "public", table: "matches" }, h.match)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, h.msg)
+        .subscribe();
+    },
+  };
+}
+
+function demoApi() {
+  const db = store.get("cp_demo", null) || seed();
+  const save = () => store.set("cp_demo", db);
+  function seed() {
+    const [la, ln] = CENTER, t = h => new Date(Date.now() - h * 36e5).toISOString(), o = "demo-other";
+    const P = (type, category, color, title, dl, dg, h, reward = 0, nickname = "예시 파인더") =>
+      ({ id: crypto.randomUUID(), type, category, color, title, description: title + " (예시 데이터)", lat: la + dl, lng: ln + dg, created_at: t(h), happened_at: t(h), reward, nickname, owner_id: o, status: "open", is_demo: true, place_label: "캠퍼스 근처" });
+    return { me: crypto.randomUUID(), pings: [
+      P("lost","지갑","갈색","갈색 가죽 반지갑",.0012,-.0015,5,30000,"지갑주인"),
+      P("sight","지갑","갈색","벤치 위 갈색 지갑",.0018,-.0006,2,0,"산책러"),
+      P("lost","강아지","흰색","흰색 말티즈 '콩이'",-.002,.002,20,100000,"콩이네"),
+      P("sight","강아지","흰색","목줄 없는 흰 강아지",-.0008,.0031,14),
+      P("sight","강아지","흰색","편의점 앞 흰 강아지",.0004,.0045,8),
+      P("sight","이어폰","흰색","에어팟 케이스",-.0015,-.0022,3),
+      P("lost","우산","남색","남색 장우산",.0025,.0012,30,5000,"비오는날"),
+    ], matches: [], messages: [] };
+  }
+  return {
+    async init() { save(); return db.me; },
+    async pings() { return [...db.pings].sort((a, b) => b.created_at.localeCompare(a.created_at)); },
+    async matches() { return db.matches; },
+    async upload(blob) { return await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); }); },
+    async create(row) { const p = { ...row, id: crypto.randomUUID(), created_at: new Date().toISOString(), owner_id: db.me, status: "open", is_demo: false }; db.pings.push(p); save(); return p; },
+    async update(id, patch) { Object.assign(db.pings.find(p => p.id === id), patch); save(); },
+    async remove(id) { db.pings = db.pings.filter(p => p.id !== id); save(); },
+    async analyze() { await new Promise(r => setTimeout(r, 700)); return { category: "기타", color: "기타", title: "", features: [], description: "", privacy_warning: "", demo: true }; },
+    async match(id) {
+      const p = db.pings.find(x => x.id === id);
+      const rows = db.pings.filter(o => o.type !== p.type && o.status === "open").map(o => ({ o, s: ruleScore(p, o) })).filter(x => x.s >= 55)
+        .map(x => ({ id: crypto.randomUUID(), created_at: new Date().toISOString(), lost_id: p.type === "lost" ? p.id : x.o.id, sight_id: p.type === "lost" ? x.o.id : p.id, score: x.s, rule_score: x.s, reason: "데모 모드: 카테고리·색·거리·시간 규칙 점수만 반영", verdict: null }));
+      db.matches.push(...rows); save(); return { matches: rows, checked: db.pings.length };
+    },
+    async verdict(id, v) { db.matches.find(m => m.id === id).verdict = v; save(); },
+    async messages(mid) { return db.messages.filter(m => m.match_id === mid); },
+    async send(mid, body, kind = "text") { const m = { id: crypto.randomUUID(), match_id: mid, body, kind, sender_id: db.me, nickname: state.me.nick || "나", created_at: new Date().toISOString() }; db.messages.push(m); save(); handlers.msg({ new: m }); },
+    async ranking() { const c = {}; db.pings.filter(p => !p.is_demo).forEach(p => { c[p.nickname] ??= { nickname: p.nickname, sightings: 0, total: 0 }; c[p.nickname].total++; if (p.type === "sight") c[p.nickname].sightings++; }); return Object.values(c).sort((a, b) => b.sightings - a.sightings); },
+    log() {}, subscribe() {},
+  };
+}
+const api = LIVE ? liveApi() : demoApi();
+
+/* ---------------- map ---------------- */
+let map, layer, meMarker, routeLayer;
+function initMap() {
+  map = L.map("map", { zoomControl: false }).setView(CENTER, 16);
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+    maxZoom: 20, subdomains: "abcd",
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+  }).addTo(map);
+  layer = L.layerGroup().addTo(map);
+  map.on("moveend", () => { if (!state.pos) renderCards(); });
+}
+function pinIcon(p) {
+  const img = safeUrl(p.photo_url);
+  return L.divIcon({ className: "", iconSize: [38, 50], iconAnchor: [19, 50],
+    html: `<div class="pin ${p.type}${p.is_demo ? " demo" : ""}"><div class="c">${img ? `<img src="${esc(img)}" alt="" style="width:100%;height:100%;object-fit:cover">` : emoji(p.category)}</div><div class="t"></div></div>` });
+}
+function visible() {
+  const f = state.filter, since = f.days ? Date.now() - f.days * 864e5 : 0;
+  return state.pings.filter(p => p.status === "open"
+    && (f.type === "all" || p.type === f.type)
+    && (!f.cats.size || f.cats.has(p.category))
+    && (!f.colors.size || f.colors.has(p.color))
+    && new Date(p.created_at).getTime() >= since);
+}
+function renderMap() {
+  layer.clearLayers();
+  visible().forEach(p => L.marker([p.lat, p.lng], { icon: pinIcon(p) }).on("click", () => openDetail(p.id)).addTo(layer));
+  renderCards();
+}
+function renderCards() {
+  const list = visible().map(p => ({ p, d: km(here(), p) })).sort((a, b) => a.d - b.d).slice(0, 15);
+  $("#cards").innerHTML = list.length ? list.map(({ p }) => `
+    <button class="mini" data-id="${esc(p.id)}">${thumb(p)}
+      <div style="overflow:hidden"><span class="tag ${p.type}">${p.type === "lost" ? "분실핑" : "목격핑"}</span>${p.reward ? `<span class="tag gold">${won(p.reward)}</span>` : ""}${p.is_demo ? '<span class="tag demo">예시</span>' : ""}
+      <h4>${esc(p.title || p.category)}</h4><div class="meta">${dist(p)} · ${ago(p.created_at)}</div></div></button>`).join("")
+    : `<div class="mini" style="justify-content:center;color:var(--muted)">조건에 맞는 핑이 없어요</div>`;
+}
+function thumb(p, size) {
+  const img = safeUrl(p.photo_url), st = size ? `style="width:${size}px;height:${size}px"` : "";
+  return `<div class="thumb ${p.type}" ${st}>${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : emoji(p.category)}</div>`;
+}
+function startGeo() {
+  if (!navigator.geolocation) { $("#locLabel").textContent = "📍 위치 사용 불가 · 지도 중심 기준"; return; }
+  let first = true;
+  navigator.geolocation.watchPosition(pos => {
+    state.pos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    if (!meMarker) meMarker = L.marker([state.pos.lat, state.pos.lng], { icon: L.divIcon({ className: "", html: '<div class="me-dot"></div>', iconSize: [18, 18] }), interactive: false }).addTo(map);
+    else meMarker.setLatLng([state.pos.lat, state.pos.lng]);
+    if (first) { first = false; map.setView([state.pos.lat, state.pos.lng], 17); reverse(state.pos).then(l => { state.placeLabel = l; $("#locLabel").textContent = "📍 " + (l || "현재 위치"); }); }
+    renderCards();
+  }, () => { $("#locLabel").textContent = "📍 위치 권한 없음 · 지도 중심 기준"; }, { enableHighAccuracy: true, maximumAge: 15000 });
+}
+async function reverse({ lat, lng }) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=ko&lat=${lat}&lon=${lng}`);
+    const j = await r.json(), a = j.address || {};
+    return j.name || [a.suburb || a.quarter || a.neighbourhood, a.road].filter(Boolean).join(" ") || a.city || "";
+  } catch { return ""; }
+}
+
+/* ---------------- sheets ---------------- */
+function sheet(html, onClose) {
+  closeSheet();
+  const v = document.createElement("div"); v.className = "veil"; v.id = "veil";
+  v.innerHTML = `<div class="sheet" role="dialog"><div class="grab"></div><button class="close" aria-label="닫기">✕</button>${html}</div>`;
+  v.addEventListener("click", e => { if (e.target === v || e.target.closest(".close")) { closeSheet(); onClose && onClose(); } });
+  $("#sheetRoot").appendChild(v);
+  return v.querySelector(".sheet");
+}
+function closeSheet() { $("#veil")?.remove(); state.openChat = null; }
+
+/* filter */
+function openFilter() {
+  const f = state.filter, tmp = { cats: new Set(f.cats), colors: new Set(f.colors), days: f.days };
+  const s = sheet(`<h3>필터</h3>
+    <label class="f">종류</label><div class="chips" id="fc">${CATS.map(([c, e]) => `<button class="chip${tmp.cats.has(c) ? " on" : ""}" data-v="${c}">${e} ${c}</button>`).join("")}</div>
+    <label class="f">색상</label><div class="chips" id="fo">${COLORS.map(([c, h]) => `<button class="chip${tmp.colors.has(c) ? " on" : ""}" data-v="${c}"><i style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${h};border:1px solid #0002;margin-right:4px"></i>${c}</button>`).join("")}</div>
+    <label class="f">기간</label><div class="chips" id="fd">${[[0, "전체"], [1, "24시간"], [3, "3일"], [7, "7일"], [30, "30일"]].map(([d, l]) => `<button class="chip${tmp.days === d ? " on" : ""}" data-v="${d}">${l}</button>`).join("")}</div>
+    <div class="btns"><button class="btn ghost" id="fReset">초기화</button><button class="btn" id="fApply">적용</button></div>`);
+  const toggle = (box, set) => s.querySelector(box).addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; b.classList.toggle("on"); set.has(b.dataset.v) ? set.delete(b.dataset.v) : set.add(b.dataset.v); });
+  toggle("#fc", tmp.cats); toggle("#fo", tmp.colors);
+  s.querySelector("#fd").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; s.querySelectorAll("#fd .chip").forEach(x => x.classList.remove("on")); b.classList.add("on"); tmp.days = +b.dataset.v; });
+  s.querySelector("#fReset").onclick = () => { Object.assign(state.filter, { cats: new Set(), colors: new Set(), days: 0 }); afterFilter(); };
+  s.querySelector("#fApply").onclick = () => { Object.assign(state.filter, tmp); api.log("filter_apply", { cats: [...tmp.cats], colors: [...tmp.colors], days: tmp.days }); afterFilter(); };
+}
+function afterFilter() {
+  closeSheet(); renderMap();
+  const n = state.filter.cats.size + state.filter.colors.size + (state.filter.days ? 1 : 0);
+  $("#filterCount").textContent = n; $("#filterCount").classList.toggle("hidden", !n);
+}
+
+/* post form */
+let draft = null;
+function newDraft(type) {
+  return { type, photoBlob: null, photoUrl: "", b64: "", ai: null, analyzing: false, category: "", color: "", title: "", description: "",
+    lat: here().lat, lng: here().lng, place: state.pos ? state.placeLabel : "", whenLocal: toLocal(new Date()), reward: "" };
+}
+const toLocal = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+function openPost(type) {
+  if (!state.me.nick) { askNick(() => openPost(type)); return; }
+  if (!draft || draft.type !== type) draft = newDraft(type);
+  renderPost();
+}
+function renderPost() {
+  const d = draft, lost = d.type === "lost";
+  const s = sheet(`<h3>${lost ? "🔎 분실핑 등록" : "📷 목격핑 올리기"}</h3>
+    <button class="photo-drop" id="pDrop" type="button" style="width:100%">${d.photoUrl ? `<img src="${esc(d.photoUrl)}" alt="">` : `<div>📷<br><b>${lost ? "잃어버린 물건 사진 (있으면 매칭 정확도↑)" : "사진 찍기 / 고르기 (필수)"}</b><br><small>AI가 종류·색·특징을 자동으로 채워요</small></div>`}</button>
+    <div id="aiBox">${aiBoxHtml()}</div>
+    <label class="f">종류</label><div class="chips" id="pc">${CATS.map(([c, e]) => `<button class="chip${d.category === c ? " on" : ""}" data-v="${c}">${e} ${c}</button>`).join("")}</div>
+    <label class="f">색상</label><div class="chips" id="po">${COLORS.map(([c, h]) => `<button class="chip${d.color === c ? " on" : ""}" data-v="${c}"><i style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${h};border:1px solid #0002;margin-right:4px"></i>${c}</button>`).join("")}</div>
+    <label class="f">제목</label><input class="in" id="pTitle" maxlength="30" value="${esc(d.title)}" placeholder="예: 갈색 가죽 반지갑">
+    <label class="f">설명 <small>(선택 · 비워두면 AI 설명이 들어가요)</small></label><textarea class="in" id="pDesc" maxlength="400" placeholder="${lost ? "특징, 잃어버린 상황 등" : "어디서 어떤 상태로 봤는지"}">${esc(d.description)}</textarea>
+    <label class="f">위치</label><div class="btns" style="align-items:center"><div class="in" style="flex:1">📍 ${esc(d.place || "현재 위치")}</div><button class="btn ghost" id="pPick" style="margin:0;width:auto;padding:12px 14px">지도에서 변경</button></div>
+    ${lost ? `<label class="f">잃어버린 시각</label><input class="in" type="datetime-local" id="pWhen" value="${esc(d.whenLocal)}">
+    <label class="f">사례금 <small>(선택)</small></label><input class="in" id="pReward" inputmode="numeric" placeholder="예: 30000" value="${esc(d.reward)}">` : ""}
+    <button class="btn ${lost ? "lost" : ""}" id="pSubmit">${lost ? "분실핑 등록하기" : "목격핑 올리기"}</button>`, () => {});
+  s.querySelector("#pDrop").onclick = () => { $("#fileInput").value = ""; $("#fileInput").click(); };
+  const single = (box, key) => s.querySelector(box).addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; s.querySelectorAll(box + " .chip").forEach(x => x.classList.remove("on")); b.classList.add("on"); d[key] = b.dataset.v; });
+  single("#pc", "category"); single("#po", "color");
+  const sync = () => { d.title = s.querySelector("#pTitle").value; d.description = s.querySelector("#pDesc").value; if (lost) { d.whenLocal = s.querySelector("#pWhen").value; d.reward = s.querySelector("#pReward").value.replace(/\D/g, ""); } };
+  s.addEventListener("input", sync);
+  s.querySelector("#pPick").onclick = () => { sync(); closeSheet(); startPicker(d); };
+  s.querySelector("#pSubmit").onclick = () => { sync(); submitPost(s.querySelector("#pSubmit")); };
+}
+function aiBoxHtml() {
+  const d = draft;
+  if (d.analyzing) return `<div class="ai-box"><span class="spin"></span> AI가 사진을 분석하고 있어요…</div>`;
+  if (!d.ai) return "";
+  if (d.ai.error) return `<div class="warn">AI 분석 실패: ${esc(d.ai.error)} — 직접 입력해주세요</div>`;
+  if (d.ai.demo) return `<div class="ai-box">데모 모드라 실제 AI 분석은 꺼져 있어요. Supabase 연결 후 동작해요.</div>`;
+  return `<div class="ai-box">✨ AI가 채웠어요 · 틀리면 고쳐주세요<br><b>${esc(d.ai.title)}</b> — ${esc(d.ai.description)}${(d.ai.features || []).length ? `<br><small>특징: ${esc(d.ai.features.join(", "))}</small>` : ""}</div>
+    ${d.ai.privacy_warning ? `<div class="warn">⚠️ 개인정보가 보일 수 있어요: ${esc(d.ai.privacy_warning)}. 다시 찍는 걸 권장해요.</div>` : ""}`;
+}
+$("#fileInput").addEventListener("change", async e => {
+  const file = e.target.files[0]; if (!file || !draft) return;
+  try {
+    const { blob, dataUrl } = await compress(file);
+    Object.assign(draft, { photoBlob: blob, photoUrl: dataUrl, b64: dataUrl.split(",")[1], analyzing: true, ai: null });
+    renderPost();
+    const t0 = performance.now();
+    try {
+      const ai = await api.analyze(draft.b64, draft.type);
+      draft.ai = ai;
+      if (!ai.demo) { draft.category = ai.category; draft.color = ai.color; if (!draft.title) draft.title = ai.title || ""; }
+      api.log("ai_analyze", { ms: Math.round(performance.now() - t0), category: ai.category, color: ai.color, confidence: ai.confidence, privacy: !!ai.privacy_warning });
+    } catch (err) { draft.ai = { error: err.message }; api.log("ai_analyze_fail", { error: err.message }); }
+    draft.analyzing = false;
+    if ($("#veil")) renderPost();
+  } catch { toast("이 사진은 열 수 없어요. 다른 사진을 골라주세요"); }
+});
+function compress(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1024 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      const dataUrl = c.toDataURL("image/jpeg", .82);
+      c.toBlob(blob => res({ blob, dataUrl }), "image/jpeg", .82);
+    };
+    img.onerror = rej; img.src = url;
+  });
+}
+function startPicker(d) {
+  ["#fabs", ".drawer"].forEach(s => $(s).classList.add("hidden"));
+  $("#crosshair").classList.remove("hidden"); $("#pickerBar").classList.remove("hidden");
+  map.setView([d.lat, d.lng], 18);
+  const end = () => { ["#fabs", ".drawer"].forEach(s => $(s).classList.remove("hidden")); $("#crosshair").classList.add("hidden"); $("#pickerBar").classList.add("hidden"); };
+  $("#pickCancel").onclick = () => { end(); renderPost(); };
+  $("#pickOk").onclick = async () => {
+    const c = map.getCenter(); d.lat = c.lat; d.lng = c.lng; d.place = "선택한 위치"; end(); renderPost();
+    d.place = (await reverse({ lat: c.lat, lng: c.lng })) || "선택한 위치"; if ($("#veil") && draft === d) renderPost();
+  };
+}
+async function submitPost(btn) {
+  const d = draft, lost = d.type === "lost";
+  if (!lost && !d.photoBlob) return toast("목격핑은 사진이 꼭 필요해요");
+  if (!d.category) return toast("종류를 골라주세요");
+  if (lost && !d.photoBlob && !d.title.trim()) return toast("사진이 없으면 제목을 적어주세요");
+  if (d.analyzing) return toast("AI 분석이 끝날 때까지 잠시만요");
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 등록 중…';
+  try {
+    const photo_url = d.photoBlob ? await api.upload(d.photoBlob) : null;
+    const ai = d.ai && !d.ai.error && !d.ai.demo ? d.ai : null;
+    const row = {
+      type: d.type, category: d.category, color: d.color || null,
+      title: d.title.trim() || ai?.title || d.category, description: d.description.trim() || null,
+      ai_description: ai?.description || null, ai_tags: ai?.features || null, photo_url,
+      lat: d.lat, lng: d.lng, place_label: d.place || null, nickname: state.me.nick,
+      happened_at: lost && d.whenLocal ? new Date(d.whenLocal).toISOString() : new Date().toISOString(),
+      reward: lost ? Math.min(1e6, +d.reward || 0) : 0,
+    };
+    const p = await api.create(row);
+    api.log("ping_created", { type: d.type, has_photo: !!photo_url, ai_used: !!ai,
+      ai_category_kept: ai ? ai.category === d.category : null, ai_color_kept: ai ? ai.color === d.color : null,
+      ai_title_kept: ai ? row.title === ai.title : null, desc_by_ai: ai ? !d.description.trim() : null });
+    state.pings.unshift(p); draft = null; closeSheet(); renderAll();
+    map.setView([p.lat, p.lng], 17);
+    toast("등록됐어요! AI가 매칭 후보를 찾는 중…");
+    try {
+      const r = await api.match(p.id);
+      api.log("match_run", { ping: p.id, found: r.matches.length, checked: r.checked });
+      state.matches = await api.matches(); renderAll();
+      toast(r.matches.length ? `🎉 비슷한 ${lost ? "목격핑" : "분실핑"} ${r.matches.length}건을 찾았어요! 🔔를 확인해보세요` : `아직 비슷한 핑이 없어요. 새로 올라오면 다시 비교해요`, 4000);
+    } catch (err) { toast("매칭 중 오류: " + err.message, 4000); }
+  } catch (err) { btn.disabled = false; btn.textContent = "다시 시도"; toast("등록 실패: " + err.message, 4000); }
+}
+function askNick(then) {
+  const s = sheet(`<h3>닉네임을 정해주세요</h3><p class="sub">핑과 랭킹에 표시돼요. 실명은 피해주세요.</p>
+    <input class="in" id="nk" maxlength="12" placeholder="예: 관악 파인더"><button class="btn" id="nkOk">시작하기</button>`);
+  s.querySelector("#nkOk").onclick = () => { const v = s.querySelector("#nk").value.trim(); if (!v) return; setNick(v); closeSheet(); then && then(); };
+}
+function setNick(v) { state.me.nick = v.slice(0, 12); store.set("cp_nick", state.me.nick); $("#nickInput").value = state.me.nick; }
+
+/* detail */
+function matchesOf(p) { return state.matches.filter(m => m.lost_id === p.id || m.sight_id === p.id).sort((a, b) => b.score - a.score); }
+function openDetail(id) {
+  const p = byId(id); if (!p) return;
+  const img = safeUrl(p.photo_url), ms = matchesOf(p), own = mine(p);
+  const s = sheet(`
+    ${img ? `<img class="hero-img" src="${esc(img)}" alt="">` : `<div class="hero-emoji thumb ${p.type}" style="width:100%">${emoji(p.category)}</div>`}
+    <div style="margin-top:12px"><span class="tag ${p.type}">${p.type === "lost" ? "분실핑" : "목격핑"}</span>${p.reward ? `<span class="tag gold">사례금 ${won(p.reward)}</span>` : ""}${p.is_demo ? '<span class="tag demo">예시 데이터</span>' : ""}${p.status === "resolved" ? '<span class="tag sight">해결됨</span>' : ""}</div>
+    <h3 style="margin-top:6px">${esc(p.title || p.category)}</h3>
+    <dl class="kv"><dt>종류</dt><dd>${emoji(p.category)} ${esc(p.category)}</dd><dt>색상</dt><dd>${esc(p.color || "-")}</dd>
+      <dt>위치</dt><dd>${esc(p.place_label || "-")} · ${dist(p)}</dd><dt>${p.type === "lost" ? "잃어버린 때" : "목격한 때"}</dt><dd>${ago(p.happened_at || p.created_at)}</dd><dt>올린 사람</dt><dd>${esc(p.nickname)}</dd></dl>
+    ${p.description ? `<p>${esc(p.description)}</p>` : ""}
+    ${p.ai_description ? `<div class="ai-box">✨ AI 사진 분석: ${esc(p.ai_description)}${(p.ai_tags || []).length ? `<br><small>특징: ${esc(p.ai_tags.join(", "))}</small>` : ""}</div>` : ""}
+    ${p.type === "lost" && PETS.includes(p.category) ? `<button class="btn ghost" id="dRoute">🐾 목격 기록으로 이동 경로 보기</button>` : ""}
+    <h3 style="font-size:18px;margin-top:18px">AI 매칭 ${ms.length}건</h3>
+    <div id="dMatches">${ms.length ? ms.map(m => matchRow(m, p)).join("") : `<div class="meta">아직 매칭된 ${p.type === "lost" ? "목격핑" : "분실핑"}이 없어요.</div>`}</div>
+    ${!own ? `<button class="btn" id="dHelp">${p.type === "lost" ? "📷 이거 본 것 같아요 → 목격핑 올리기" : "🔎 내 물건 같아요 → 분실핑 등록"}</button>` : ""}
+    ${own ? `<div class="btns">${p.status === "open" ? `<button class="btn" id="dDone">✅ 찾았어요</button>` : ""}<button class="btn ghost" id="dDel">삭제</button></div>` : ""}`);
+  s.querySelector("#dRoute")?.addEventListener("click", () => { closeSheet(); showRoute(p); });
+  s.querySelector("#dHelp")?.addEventListener("click", () => { const t = p.type === "lost" ? "sight" : "lost"; draft = newDraft(t); draft.category = p.category; draft.color = p.color || ""; openPost(t); });
+  s.querySelector("#dDone")?.addEventListener("click", async () => { await api.update(p.id, { status: "resolved" }); p.status = "resolved"; api.log("resolved", { type: p.type, reward: p.reward }); closeSheet(); renderAll(); toast("축하해요! 🎉 해결로 표시했어요"); });
+  s.querySelector("#dDel")?.addEventListener("click", async e => {
+    if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "한 번 더 누르면 삭제"; return; }
+    await api.remove(p.id); state.pings = state.pings.filter(x => x.id !== p.id); closeSheet(); renderAll(); toast("삭제했어요");
+  });
+  s.querySelector("#dMatches").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    const m = state.matches.find(x => x.id === b.dataset.m);
+    if (b.dataset.act === "open") openDetail(b.dataset.p);
+    if (b.dataset.act === "chat") openChat(m);
+    if (b.dataset.act === "yes" || b.dataset.act === "no") setVerdict(m, b.dataset.act === "yes" ? "correct" : "wrong", () => openDetail(p.id));
+  });
+}
+function matchRow(m, base) {
+  const otherId = m.lost_id === base.id ? m.sight_id : m.lost_id, o = byId(otherId); if (!o) return "";
+  const canAct = myMatch(m);
+  return `<div class="row" style="flex-wrap:wrap">${thumb(o, 52)}<div class="grow"><h4>${esc(o.title || o.category)}</h4><div class="meta">${dist(o)} · ${ago(o.created_at)} · ${esc(o.nickname)}</div></div><div class="score">${m.score}%</div>
+    <div class="meta" style="width:100%">🤖 ${esc(m.reason || "")}</div>
+    <div class="btns" style="width:100%"><button class="btn ghost" style="margin:6px 0 0;padding:10px" data-act="open" data-p="${esc(o.id)}">보기</button>
+    ${canAct ? (m.verdict ? `<div class="meta" style="align-self:center;margin-top:6px">판정: ${m.verdict === "correct" ? "👍 맞아요" : "👎 아니에요"}</div>` : `<button class="btn ghost" style="margin:6px 0 0;padding:10px" data-act="yes" data-m="${esc(m.id)}">👍 맞아요</button><button class="btn ghost" style="margin:6px 0 0;padding:10px" data-act="no" data-m="${esc(m.id)}">👎 아니에요</button>`)
+      + (m.verdict !== "wrong" ? `<button class="btn" style="margin:6px 0 0;padding:10px" data-act="chat" data-m="${esc(m.id)}">💬 채팅</button>` : "") : ""}</div></div>`;
+}
+async function setVerdict(m, v, then) {
+  try { await api.verdict(m.id, v); m.verdict = v; api.log("verdict", { match: m.id, score: m.score, rule: m.rule_score, verdict: v }); toast(v === "correct" ? "고마워요! 채팅으로 연결해볼까요?" : "알려줘서 고마워요. AI 개선에 쓸게요"); then && then(); }
+  catch (e) { toast("저장 실패: " + e.message); }
+}
+
+/* pet route */
+function showRoute(p) {
+  routeLayer?.remove(); routeLayer = L.layerGroup().addTo(map);
+  const sights = matchesOf(p).filter(m => m.verdict !== "wrong").map(m => byId(m.sight_id)).filter(Boolean)
+    .sort((a, b) => new Date(a.happened_at || a.created_at) - new Date(b.happened_at || b.created_at));
+  const pts = [p, ...sights].map(x => [x.lat, x.lng]);
+  L.polyline(pts, { color: "#E8592E", weight: 4, dashArray: "8 8" }).addTo(routeLayer);
+  sights.forEach((s, i) => L.marker([s.lat, s.lng], { icon: L.divIcon({ className: "", html: `<div class="pill" style="padding:3px 8px;font-size:11px">${i + 1} · ${ago(s.happened_at || s.created_at)}</div>`, iconAnchor: [20, -8] }) }).addTo(routeLayer));
+  let center = pts[pts.length - 1], radius = 300, note = "목격 기록이 없어 잃어버린 곳 주변 300m를 표시했어요";
+  if (sights.length >= 1) {
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    center = [b[0] + (b[0] - a[0]) * .5, b[1] + (b[1] - a[1]) * .5];
+    radius = Math.max(150, km({ lat: a[0], lng: a[1] }, { lat: b[0], lng: b[1] }) * 1000 * .8);
+    note = `최근 목격 ${sights.length}건의 방향을 이어 다음 위치를 단순 추정했어요 (반경 ${Math.round(radius)}m)`;
+  }
+  L.circle(center, { radius, color: "#C98A22", fillColor: "#C98A22", fillOpacity: .15, weight: 2 }).addTo(routeLayer);
+  map.fitBounds(L.latLngBounds([...pts, center]).pad(.4));
+  api.log("route_view", { ping: p.id, sightings: sights.length });
+  toast(note, 5000);
+  const bar = document.createElement("button"); bar.className = "pill"; bar.textContent = "✕ 경로 닫기";
+  bar.style.cssText = "position:absolute;left:50%;top:62px;transform:translateX(-50%);z-index:600";
+  bar.onclick = () => { routeLayer.remove(); bar.remove(); }; $("#s-map").appendChild(bar);
+}
+
+/* bell */
+function myMatches() { return state.matches.filter(myMatch).sort((a, b) => b.created_at.localeCompare(a.created_at)); }
+function updateBadges() {
+  const n = myMatches().filter(m => new Date(m.created_at).getTime() > state.lastSeen).length;
+  $("#bellBadge").textContent = n; $("#bellBadge").classList.toggle("hidden", !n);
+}
+function openBell() {
+  const list = myMatches();
+  state.lastSeen = Date.now(); store.set("cp_seen", state.lastSeen); updateBadges();
+  const s = sheet(`<h3>AI 매칭 알림</h3>${list.length ? list.map(m => {
+    const l = byId(m.lost_id), si = byId(m.sight_id); if (!l || !si) return "";
+    const other = mine(l) ? si : l;
+    return `<button class="row" data-p="${esc(other.id)}">${thumb(other, 52)}<div class="grow"><h4>${esc(other.title || other.category)}</h4><div class="meta">내 ${mine(l) ? "분실핑" : "목격핑"} “${esc((mine(l) ? l : si).title)}”과 비슷해요 · ${ago(m.created_at)}</div></div><div class="score">${m.score}%</div></button>`;
+  }).join("") : `<div class="empty">아직 매칭 알림이 없어요.<br>핑을 올리면 AI가 비슷한 핑을 찾아 알려드려요.</div>`}`);
+  s.addEventListener("click", e => { const b = e.target.closest(".row"); if (b) openDetail(b.dataset.p); });
+}
+
+/* feed */
+function renderFeed() {
+  const q = $("#feedSearch").value.trim().toLowerCase();
+  let list = state.pings.filter(p => p.type === "lost" && p.status === "open")
+    .filter(p => !q || [p.title, p.description, p.ai_description, p.category, p.color, p.place_label].join(" ").toLowerCase().includes(q));
+  if (state.feedSort === "near") list.sort((a, b) => km(here(), a) - km(here(), b));
+  if (state.feedSort === "reward") list.sort((a, b) => b.reward - a.reward);
+  $("#feedList").innerHTML = list.length ? list.map(p => `<button class="row" data-p="${esc(p.id)}">${thumb(p)}<div class="grow">
+    <div>${p.reward ? `<span class="tag gold">${won(p.reward)}</span>` : ""}${p.is_demo ? '<span class="tag demo">예시</span>' : ""}<span class="tag lost">${esc(p.category)}</span></div>
+    <h4>${esc(p.title)}</h4><div class="meta">${esc(p.place_label || "")} · ${dist(p)} · ${ago(p.created_at)} · 매칭 ${matchesOf(p).length}</div></div></button>`).join("")
+    : `<div class="empty">${q ? "검색 결과가 없어요" : "아직 분실핑이 없어요"}</div>`;
+}
+
+/* chat */
+function renderChatList() {
+  const list = myMatches().filter(m => m.verdict !== "wrong");
+  $("#chatList").innerHTML = list.length ? list.map(m => {
+    const l = byId(m.lost_id), si = byId(m.sight_id); if (!l || !si) return "";
+    const other = mine(l) ? si : l;
+    return `<button class="row" data-m="${esc(m.id)}">${thumb(l)}<div class="grow"><h4>${esc(l.title)} ↔ ${esc(other.nickname)}</h4><div class="meta">매칭 ${m.score}% ${l.reward ? "· 사례금 " + won(l.reward) : ""}</div></div>›</button>`;
+  }).join("") : `<div class="empty">매칭된 상대가 생기면 여기서 대화할 수 있어요.</div>`;
+}
+async function openChat(m) {
+  const l = byId(m.lost_id), si = byId(m.sight_id), iAmLoser = mine(l);
+  const s = sheet(`<h3>${esc(l.title)} · ${m.score}%</h3>
+    <div class="chat"><div class="msgs" id="msgs"><div class="meta" style="text-align:center">불러오는 중…</div></div>
+    ${iAmLoser && l.reward ? `<button class="btn ghost" id="rwBtn" style="margin:6px 0 0">💰 사례금 ${won(l.reward)} 보내기 (시뮬레이션)</button>` : ""}
+    <form class="composer" id="cmp"><input class="in" id="cmpIn" maxlength="500" placeholder="메시지" autocomplete="off"><button class="btn">전송</button></form></div>`);
+  state.openChat = m.id;
+  const msgs = await api.messages(m.id);
+  const box = s.querySelector("#msgs"); box.innerHTML = msgs.length ? "" : `<div class="meta" style="text-align:center">매칭된 상대에게 먼저 인사해보세요. 만날 땐 사람이 많은 공개된 장소에서!</div>`;
+  msgs.forEach(appendMsg);
+  s.querySelector("#cmp").onsubmit = async e => {
+    e.preventDefault(); const v = s.querySelector("#cmpIn").value.trim(); if (!v) return;
+    s.querySelector("#cmpIn").value = "";
+    try { await api.send(m.id, v); api.log("chat_sent", { match: m.id }); } catch (err) { toast("전송 실패: " + err.message); }
+  };
+  s.querySelector("#rwBtn")?.addEventListener("click", async e => {
+    if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "한 번 더 누르면 전달 처리돼요"; return; }
+    await api.send(m.id, `💰 사례금 ${won(l.reward)} 전달 완료 (시뮬레이션 — 실제 결제 아님)`, "reward");
+    api.log("reward_sent", { match: m.id, amount: l.reward }); e.target.remove();
+  });
+}
+function appendMsg(msg) {
+  const box = $("#msgs"); if (!box) return;
+  box.querySelector(".meta")?.remove();
+  const d = document.createElement("div");
+  d.className = "msg" + (msg.kind === "reward" ? " reward" : msg.sender_id === state.me.id ? " me" : "");
+  const sm = document.createElement("small"); sm.textContent = (msg.sender_id === state.me.id ? "나" : msg.nickname) + " · " + ago(msg.created_at);
+  d.append(document.createTextNode(msg.body), sm); box.appendChild(d); box.scrollTop = box.scrollHeight;
+}
+
+/* me */
+async function renderMe() {
+  $("#nickInput").value = state.me.nick;
+  const my = state.pings.filter(mine), mm = myMatches();
+  $("#myStats").innerHTML = `<div><b>${my.length}</b><span>내 핑</span></div><div><b>${my.filter(p => p.type === "sight").length}</b><span>목격 제보</span></div><div><b>${mm.length}</b><span>AI 매칭</span></div>`;
+  $("#myList").innerHTML = my.length ? my.map(p => `<button class="row" data-p="${esc(p.id)}">${thumb(p)}<div class="grow"><span class="tag ${p.type}">${p.type === "lost" ? "분실" : "목격"}</span>${p.status === "resolved" ? '<span class="tag sight">해결</span>' : ""}<h4>${esc(p.title)}</h4><div class="meta">${ago(p.created_at)} · 매칭 ${matchesOf(p).length}</div></div></button>`).join("") : `<div class="meta">아직 올린 핑이 없어요.</div>`;
+  const r = await api.ranking();
+  $("#rankList").innerHTML = r.length ? r.slice(0, 10).map((x, i) => `<div class="row"${x.nickname === state.me.nick ? ' style="border-color:var(--brand)"' : ""}><b style="width:1.6em">${["🥇", "🥈", "🥉"][i] || i + 1}</b><div class="grow"><h4>${esc(x.nickname)}</h4></div><div class="meta">목격 ${x.sightings} · 전체 ${x.total}</div></div>`).join("") : `<div class="meta">첫 번째 파인더가 되어보세요!</div>`;
+}
+
+/* tabs & wiring */
+function show(id) {
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.s === id));
+  if (id === "s-map") setTimeout(() => map.invalidateSize(), 50);
+  if (id === "s-chat") $("#chatBadge").classList.add("hidden");
+  renderAll();
+}
+function renderAll() { renderMap(); renderFeed(); renderChatList(); updateBadges(); if ($("#s-me").classList.contains("on")) renderMe(); }
+const handlers = {
+  ping({ eventType, new: n, old }) {
+    if (eventType === "DELETE") state.pings = state.pings.filter(p => p.id !== old.id);
+    else { const i = state.pings.findIndex(p => p.id === n.id); i >= 0 ? state.pings[i] = n : state.pings.unshift(n); }
+    renderAll();
+  },
+  match({ new: n }) {
+    if (!n?.id) return;
+    const i = state.matches.findIndex(m => m.id === n.id); i >= 0 ? state.matches[i] = n : state.matches.unshift(n);
+    if (i < 0 && myMatch(n)) toast(`🔔 새 AI 매칭 ${n.score}% — 종 아이콘을 눌러보세요`, 4000);
+    renderAll();
+  },
+  msg({ new: n }) {
+    if (state.openChat === n.match_id) appendMsg(n);
+    else if (n.sender_id !== state.me.id) { $("#chatBadge").textContent = "•"; $("#chatBadge").classList.remove("hidden"); toast("💬 새 메시지: " + n.body.slice(0, 30)); }
+  },
+};
+
+{
+  initMap();
+  $("#tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) show(b.dataset.s); });
+  $("#typeSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; document.querySelectorAll("#typeSeg button").forEach(x => x.classList.toggle("on", x === b)); state.filter.type = b.dataset.v; renderMap(); });
+  $("#filterBtn").onclick = openFilter;
+  $("#locateBtn").onclick = () => state.pos ? map.setView([state.pos.lat, state.pos.lng], 17) : toast("위치 권한을 허용해주세요");
+  $("#fabSight").onclick = () => openPost("sight");
+  $("#fabLost").onclick = () => openPost("lost");
+  $("#bellBtn").onclick = openBell;
+  $("#cards").addEventListener("click", e => { const b = e.target.closest(".mini[data-id]"); if (!b) return; const p = byId(b.dataset.id); map.setView([p.lat, p.lng], 18); openDetail(p.id); });
+  $("#feedList").addEventListener("click", e => { const b = e.target.closest(".row"); if (b) openDetail(b.dataset.p); });
+  $("#myList").addEventListener("click", e => { const b = e.target.closest(".row"); if (b) openDetail(b.dataset.p); });
+  $("#chatList").addEventListener("click", e => { const b = e.target.closest(".row"); if (b) openChat(state.matches.find(m => m.id === b.dataset.m)); });
+  $("#feedSearch").addEventListener("input", renderFeed);
+  $("#feedSort").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; document.querySelectorAll("#feedSort .chip").forEach(x => x.classList.toggle("on", x === b)); state.feedSort = b.dataset.v; renderFeed(); });
+  $("#nickSave").onclick = () => { const v = $("#nickInput").value.trim(); if (v) { setNick(v); toast("저장했어요"); } };
+  if (C.FEEDBACK_URL && C.FEEDBACK_URL.startsWith("https://")) { $("#feedbackLink").href = C.FEEDBACK_URL; $("#feedbackLink").classList.remove("hidden"); }
+  if (!LIVE) { $("#modeBanner").textContent = "데모 모드 · 이 브라우저에만 저장되고 AI 분석은 꺼져 있어요"; $("#modeBanner").classList.remove("hidden"); }
+  startGeo();
+  (async () => {
+    try {
+      state.me.id = await api.init();
+      [state.pings, state.matches] = await Promise.all([api.pings(), api.matches()]);
+      api.subscribe(handlers);
+      api.log("app_open", { live: LIVE, ua: navigator.userAgent.slice(0, 120) });
+      renderAll();
+      if (!state.me.nick) askNick();
+    } catch (e) {
+      $("#modeBanner").textContent = "서버 연결 실패: " + e.message; $("#modeBanner").classList.remove("hidden");
+    }
+  })();
+}
