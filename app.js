@@ -1,4 +1,4 @@
-// 찾아PING v3 — 실제 지도(OpenStreetMap) + Supabase 공유 DB + Gemini AI(Edge Function)
+// 찾아PING v3 — 실제 지도(카카오맵, 없으면 OpenStreetMap) + Supabase 공유 DB + Gemini AI(Edge Function)
 const C = window.CHAJAPING_CONFIG || {};
 const LIVE = !!(C.SUPABASE_URL && C.SUPABASE_ANON_KEY);
 const CENTER = C.DEFAULT_CENTER || [37.46, 126.952];
@@ -10,6 +10,7 @@ const emoji = c => (CATS.find(x => x[0] === c) || CATS[11])[1];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, ch => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" })[ch]);
 const safeUrl = u => (typeof u === "string" && (u.startsWith("https://") || u.startsWith("data:image/"))) ? u : "";
 const $ = s => document.querySelector(s);
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
 const state = {
@@ -25,7 +26,7 @@ function km(a, b) {
   const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
-const here = () => state.pos || (map ? { lat: map.getCenter().lat, lng: map.getCenter().lng } : { lat: CENTER[0], lng: CENTER[1] });
+const here = () => state.pos || (map ? map.getCenter() : { lat: CENTER[0], lng: CENTER[1] });
 const dist = p => { const d = km(here(), p); return d < 1 ? Math.round(d * 1000) + "m" : d.toFixed(1) + "km"; };
 function ago(t) {
   const m = (Date.now() - new Date(t).getTime()) / 6e4;
@@ -142,19 +143,15 @@ const api = LIVE ? liveApi() : demoApi();
 
 /* ---------------- map ---------------- */
 let map, layer, meMarker, routeLayer;
-function initMap() {
-  map = L.map("map", { zoomControl: false }).setView(CENTER, 16);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-  }).addTo(map);
-  layer = L.layerGroup().addTo(map);
-  map.on("moveend", () => { if (!state.pos) renderCards(); });
+async function initMap() {
+  map = await MapKit.create("map", CENTER, 16);
+  layer = map.group();
+  document.body.dataset.map = map.engine;
+  map.onMoveEnd(() => { if (!state.pos) renderCards(); });
 }
-function pinIcon(p) {
+function pinHtml(p) {
   const img = safeUrl(p.photo_url);
-  return L.divIcon({ className: "", iconSize: [38, 50], iconAnchor: [19, 50],
-    html: `<div class="pin ${p.type}${p.is_demo ? " demo" : ""}"><div class="c">${img ? `<img src="${esc(img)}" alt="" style="width:100%;height:100%;object-fit:cover">` : emoji(p.category)}</div><div class="t"></div></div>` });
+  return `<div class="pin ${p.type}${p.is_demo ? " demo" : ""}"><div class="c">${img ? `<img src="${esc(img)}" alt="">` : emoji(p.category)}</div><div class="t"></div></div>`;
 }
 function visible() {
   const f = state.filter, since = f.days ? Date.now() - f.days * 864e5 : 0;
@@ -165,8 +162,9 @@ function visible() {
     && new Date(p.created_at).getTime() >= since);
 }
 function renderMap() {
-  layer.clearLayers();
-  visible().forEach(p => L.marker([p.lat, p.lng], { icon: pinIcon(p) }).on("click", () => openDetail(p.id)).addTo(layer));
+  if (!map) return;
+  layer.clear();
+  visible().forEach(p => layer.overlay(p.lat, p.lng, pinHtml(p), { onClick: () => openDetail(p.id) }));
   renderCards();
 }
 function renderCards() {
@@ -186,19 +184,13 @@ function startGeo() {
   let first = true;
   navigator.geolocation.watchPosition(pos => {
     state.pos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    if (!meMarker) meMarker = L.marker([state.pos.lat, state.pos.lng], { icon: L.divIcon({ className: "", html: '<div class="me-dot"></div>', iconSize: [18, 18] }), interactive: false }).addTo(map);
-    else meMarker.setLatLng([state.pos.lat, state.pos.lng]);
+    if (!meMarker) meMarker = map.overlay(state.pos.lat, state.pos.lng, '<div class="me-dot"></div>', { anchor: "center", z: 5, clickable: false });
+    else meMarker.setLatLng(state.pos.lat, state.pos.lng);
     if (first) { first = false; map.setView([state.pos.lat, state.pos.lng], 17); reverse(state.pos).then(l => { state.placeLabel = l; $("#locLabel").textContent = "📍 " + (l || "현재 위치"); }); }
     renderCards();
   }, () => { $("#locLabel").textContent = "📍 위치 권한 없음 · 지도 중심 기준"; }, { enableHighAccuracy: true, maximumAge: 15000 });
 }
-async function reverse({ lat, lng }) {
-  try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=ko&lat=${lat}&lon=${lng}`);
-    const j = await r.json(), a = j.address || {};
-    return j.name || [a.suburb || a.quarter || a.neighbourhood, a.road].filter(Boolean).join(" ") || a.city || "";
-  } catch { return ""; }
-}
+const reverse = ll => map.reverse(ll);
 
 /* ---------------- sheets ---------------- */
 function sheet(html, onClose) {
@@ -403,12 +395,12 @@ async function setVerdict(m, v, then) {
 
 /* pet route */
 function showRoute(p) {
-  routeLayer?.remove(); routeLayer = L.layerGroup().addTo(map);
+  routeLayer?.clear(); routeLayer = map.group();
   const sights = matchesOf(p).filter(m => m.verdict !== "wrong").map(m => byId(m.sight_id)).filter(Boolean)
     .sort((a, b) => new Date(a.happened_at || a.created_at) - new Date(b.happened_at || b.created_at));
   const pts = [p, ...sights].map(x => [x.lat, x.lng]);
-  L.polyline(pts, { color: "#E8592E", weight: 4, dashArray: "8 8" }).addTo(routeLayer);
-  sights.forEach((s, i) => L.marker([s.lat, s.lng], { icon: L.divIcon({ className: "", html: `<div class="pill" style="padding:3px 8px;font-size:11px">${i + 1} · ${ago(s.happened_at || s.created_at)}</div>`, iconAnchor: [20, -8] }) }).addTo(routeLayer));
+  routeLayer.polyline(pts, css("--lost"));
+  sights.forEach((s, i) => routeLayer.overlay(s.lat, s.lng, `<div class="pill route-tag">${i + 1} · ${ago(s.happened_at || s.created_at)}</div>`, { anchor: "below", clickable: false }));
   let center = pts[pts.length - 1], radius = 300, note = "목격 기록이 없어 잃어버린 곳 주변 300m를 표시했어요";
   if (sights.length >= 1) {
     const a = pts[pts.length - 2], b = pts[pts.length - 1];
@@ -416,13 +408,13 @@ function showRoute(p) {
     radius = Math.max(150, km({ lat: a[0], lng: a[1] }, { lat: b[0], lng: b[1] }) * 1000 * .8);
     note = `최근 목격 ${sights.length}건의 방향을 이어 다음 위치를 단순 추정했어요 (반경 ${Math.round(radius)}m)`;
   }
-  L.circle(center, { radius, color: "#C98A22", fillColor: "#C98A22", fillOpacity: .15, weight: 2 }).addTo(routeLayer);
-  map.fitBounds(L.latLngBounds([...pts, center]).pad(.4));
+  routeLayer.circle(center, radius, css("--gold"));
+  map.fit([...pts, center]);
   api.log("route_view", { ping: p.id, sightings: sights.length });
   toast(note, 5000);
   const bar = document.createElement("button"); bar.className = "pill"; bar.textContent = "✕ 경로 닫기";
   bar.style.cssText = "position:absolute;left:50%;top:62px;transform:translateX(-50%);z-index:600";
-  bar.onclick = () => { routeLayer.remove(); bar.remove(); }; $("#s-map").appendChild(bar);
+  bar.onclick = () => { routeLayer.clear(); bar.remove(); }; $("#s-map").appendChild(bar);
 }
 
 /* bell */
@@ -508,7 +500,7 @@ async function renderMe() {
 function show(id) {
   document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.s === id));
-  if (id === "s-map") setTimeout(() => map.invalidateSize(), 50);
+  if (id === "s-map") setTimeout(() => map?.relayout(), 50);
   if (id === "s-chat") $("#chatBadge").classList.add("hidden");
   renderAll();
 }
@@ -532,7 +524,7 @@ const handlers = {
 };
 
 {
-  initMap();
+  const mapReady = initMap();
   $("#tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) show(b.dataset.s); });
   $("#typeSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; document.querySelectorAll("#typeSeg button").forEach(x => x.classList.toggle("on", x === b)); state.filter.type = b.dataset.v; renderMap(); });
   $("#filterBtn").onclick = openFilter;
@@ -549,7 +541,7 @@ const handlers = {
   $("#nickSave").onclick = () => { const v = $("#nickInput").value.trim(); if (v) { setNick(v); toast("저장했어요"); } };
   if (C.FEEDBACK_URL && C.FEEDBACK_URL.startsWith("https://")) { $("#feedbackLink").href = C.FEEDBACK_URL; $("#feedbackLink").classList.remove("hidden"); }
   if (!LIVE) { $("#modeBanner").textContent = "데모 모드 · 이 브라우저에만 저장되고 AI 분석은 꺼져 있어요"; $("#modeBanner").classList.remove("hidden"); }
-  startGeo();
+  mapReady.then(() => { startGeo(); renderAll(); });
   (async () => {
     try {
       state.me.id = await api.init();

@@ -4,6 +4,7 @@
 window.CHAJAPING_CONFIG = {
   SUPABASE_URL: "https://hrdewpekjermaefxwdrx.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_AVNPl27687ywrWDefBzYIw_SyG_mKG6",
+  KAKAO_JS_KEY: "ab8b3cbaa4b6a4470ccc1bbba9be9bdb", // 카카오 디벨로퍼스 → 내 애플리케이션 → 앱 키 → JavaScript 키 (비우면 OpenStreetMap)
   FEEDBACK_URL: "",                 // 테스트 후 설문(구글폼 등) 링크
   DEFAULT_CENTER: [37.4600, 126.9520], // 서울대 관악캠퍼스
 };
