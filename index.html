@@ -16,7 +16,7 @@
 <div id="app">
   <header class="top">
     <div class="brand">찾아<b>PING</b></div>
-    <div class="loc" id="locLabel">📍 위치 확인 중…</div>
+    <button class="loc" id="searchBtn" aria-label="장소 검색"><span class="loc-ic">🔍</span><span class="loc-tx" id="locLabel">위치 확인 중…</span><span class="loc-hint">장소 검색</span></button>
     <button class="icon-btn" id="bellBtn" aria-label="AI 매칭 알림">🔔<span class="badge hidden" id="bellBadge">0</span></button>
   </header>
   <div class="mode-banner hidden" id="modeBanner"></div>
@@ -40,6 +40,7 @@
         <button class="fab sight" id="fabSight">📷 목격핑 올리기</button>
       </div>
       <div class="drawer"><div class="cards" id="cards"></div></div>
+      <button class="pill focus-chip hidden" id="focusChip"></button>
       <div class="crosshair hidden" id="crosshair">📍</div>
       <div class="picker-bar hidden" id="pickerBar">
         <div style="font-size:13px;margin-bottom:8px">지도를 움직여 핀 끝을 정확한 위치에 맞춰주세요</div>
@@ -84,6 +85,12 @@
       </div>
     </section>
   </main>
+
+  <div class="search-panel hidden" id="searchPanel" role="dialog" aria-label="장소 검색">
+    <div class="sp-top"><button class="icon-btn" id="spBack" aria-label="닫기">←</button><input class="in" id="spInput" type="search" enterkeyhint="search" placeholder="장소 검색 (예: 중앙도서관, 학생회관)" autocomplete="off"></div>
+    <div class="sp-title" id="spTitle"></div>
+    <div id="spList"></div>
+  </div>
 
   <nav class="tabs" id="tabs">
     <button data-s="s-map" class="on"><span>🗺️</span>지도</button>

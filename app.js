@@ -15,7 +15,7 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? 
 
 const state = {
   me: { id: null, nick: store.get("cp_nick", "") },
-  pings: [], matches: [], pos: null, placeLabel: "",
+  pings: [], matches: [], pos: null, placeLabel: "", focus: null,
   filter: { type: "all", cats: new Set(), colors: new Set(), days: 0 },
   feedSort: "new", openChat: null, route: null, lastSeen: store.get("cp_seen", 0),
 };
@@ -168,7 +168,8 @@ function renderMap() {
   renderCards();
 }
 function renderCards() {
-  const list = visible().map(p => ({ p, d: km(here(), p) })).sort((a, b) => a.d - b.d).slice(0, 15);
+  const ref = state.focus || here();
+  const list = visible().map(p => ({ p, d: km(ref, p) })).sort((a, b) => a.d - b.d).slice(0, 15);
   $("#cards").innerHTML = list.length ? list.map(({ p }) => `
     <button class="mini" data-id="${esc(p.id)}">${thumb(p)}
       <div style="overflow:hidden"><span class="tag ${p.type}">${p.type === "lost" ? "분실핑" : "목격핑"}</span>${p.reward ? `<span class="tag gold">${won(p.reward)}</span>` : ""}${p.is_demo ? '<span class="tag demo">예시</span>' : ""}
@@ -180,15 +181,15 @@ function thumb(p, size) {
   return `<div class="thumb ${p.type}" ${st}>${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : emoji(p.category)}</div>`;
 }
 function startGeo() {
-  if (!navigator.geolocation) { $("#locLabel").textContent = "📍 위치 사용 불가 · 지도 중심 기준"; return; }
+  if (!navigator.geolocation) { $("#locLabel").textContent = "위치 사용 불가"; return; }
   let first = true;
   navigator.geolocation.watchPosition(pos => {
     state.pos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
     if (!meMarker) meMarker = map.overlay(state.pos.lat, state.pos.lng, '<div class="me-dot"></div>', { anchor: "center", z: 5, clickable: false });
     else meMarker.setLatLng(state.pos.lat, state.pos.lng);
-    if (first) { first = false; map.setView([state.pos.lat, state.pos.lng], 17); reverse(state.pos).then(l => { state.placeLabel = l; $("#locLabel").textContent = "📍 " + (l || "현재 위치"); }); }
+    if (first) { first = false; map.setView([state.pos.lat, state.pos.lng], 17); reverse(state.pos).then(l => { state.placeLabel = l; $("#locLabel").textContent = (l || "현재 위치") + " 근처"; }); }
     renderCards();
-  }, () => { $("#locLabel").textContent = "📍 위치 권한 없음 · 지도 중심 기준"; }, { enableHighAccuracy: true, maximumAge: 15000 });
+  }, () => { $("#locLabel").textContent = "위치 권한 없음 · 지도 중심 기준"; }, { enableHighAccuracy: true, maximumAge: 15000 });
 }
 const reverse = ll => map.reverse(ll);
 
@@ -244,7 +245,8 @@ function renderPost() {
     <label class="f">색상</label><div class="chips" id="po">${COLORS.map(([c, h]) => `<button class="chip${d.color === c ? " on" : ""}" data-v="${c}"><i style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${h};border:1px solid #0002;margin-right:4px"></i>${c}</button>`).join("")}</div>
     <label class="f">제목</label><input class="in" id="pTitle" maxlength="30" value="${esc(d.title)}" placeholder="예: 갈색 가죽 반지갑">
     <label class="f">설명 <small>(선택 · 비워두면 AI 설명이 들어가요)</small></label><textarea class="in" id="pDesc" maxlength="400" placeholder="${lost ? "특징, 잃어버린 상황 등" : "어디서 어떤 상태로 봤는지"}">${esc(d.description)}</textarea>
-    <label class="f">위치</label><div class="btns" style="align-items:center"><div class="in" style="flex:1">📍 ${esc(d.place || "현재 위치")}</div><button class="btn ghost" id="pPick" style="margin:0;width:auto;padding:12px 14px">지도에서 변경</button></div>
+    <label class="f">위치</label><div class="btns" style="align-items:center"><div class="in" style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">📍 ${esc(d.place || "현재 위치")}</div></div>
+    <div class="btns" style="margin-top:6px"><button class="btn ghost" id="pSearch" style="margin:0;padding:10px">🔍 장소 검색</button><button class="btn ghost" id="pPick" style="margin:0;padding:10px">🗺️ 지도에서 고르기</button></div>
     ${lost ? `<label class="f">잃어버린 시각</label><input class="in" type="datetime-local" id="pWhen" value="${esc(d.whenLocal)}">
     <label class="f">사례금 <small>(선택)</small></label><input class="in" id="pReward" inputmode="numeric" placeholder="예: 30000" value="${esc(d.reward)}">` : ""}
     <button class="btn ${lost ? "lost" : ""}" id="pSubmit">${lost ? "분실핑 등록하기" : "목격핑 올리기"}</button>`, () => {});
@@ -254,6 +256,8 @@ function renderPost() {
   const sync = () => { d.title = s.querySelector("#pTitle").value; d.description = s.querySelector("#pDesc").value; if (lost) { d.whenLocal = s.querySelector("#pWhen").value; d.reward = s.querySelector("#pReward").value.replace(/\D/g, ""); } };
   s.addEventListener("input", sync);
   s.querySelector("#pPick").onclick = () => { sync(); closeSheet(); startPicker(d); };
+  s.querySelector("#pSearch").onclick = () => { sync(); closeSheet();
+    openSearch({ title: lost ? "어디서 잃어버렸나요?" : "어디서 봤나요?", near: d, onPick: pl => { d.lat = pl.lat; d.lng = pl.lng; d.place = pl.name; renderPost(); }, onCancel: renderPost }); };
   s.querySelector("#pSubmit").onclick = () => { sync(); submitPost(s.querySelector("#pSubmit")); };
 }
 function aiBoxHtml() {
@@ -496,6 +500,60 @@ async function renderMe() {
   $("#rankList").innerHTML = r.length ? r.slice(0, 10).map((x, i) => `<div class="row"${x.nickname === state.me.nick ? ' style="border-color:var(--brand)"' : ""}><b style="width:1.6em">${["🥇", "🥈", "🥉"][i] || i + 1}</b><div class="grow"><h4>${esc(x.nickname)}</h4></div><div class="meta">목격 ${x.sightings} · 전체 ${x.total}</div></div>`).join("") : `<div class="meta">첫 번째 파인더가 되어보세요!</div>`;
 }
 
+/* place search */
+let spTimer, spSeq = 0, spOpts = null;
+function openSearch(opts) {
+  spOpts = opts;
+  $("#spTitle").textContent = opts.title || "";
+  $("#spInput").value = ""; $("#spList").innerHTML = spHint();
+  $("#searchPanel").classList.remove("hidden");
+  setTimeout(() => $("#spInput").focus(), 50);
+  api.log("search_open", { mode: opts.title ? "post" : "map" });
+}
+function closeSearch(cancelled) {
+  $("#searchPanel").classList.add("hidden"); $("#spInput").blur();
+  const o = spOpts; spOpts = null; if (cancelled && o?.onCancel) o.onCancel();
+}
+function spHint() {
+  return `<div class="meta" style="padding:6px 2px">건물 이름, 가게, 주소로 검색할 수 있어요.</div>` +
+    (state.pos ? `<button class="place" data-i="here"><span class="ic">🎯</span><span style="flex:1;overflow:hidden"><b>현재 위치</b><small>${esc(state.placeLabel || "내 위치")}</small></span></button>` : "");
+}
+const nearCount = pl => state.pings.filter(p => p.status === "open" && km(pl, p) <= .3).length;
+async function runSearch(q) {
+  const seq = ++spSeq;
+  if (!q.trim()) { $("#spList").innerHTML = spHint(); return; }
+  $("#spList").innerHTML = `<div class="meta" style="padding:6px 2px"><span class="spin"></span> 찾는 중…</div>`;
+  const near = spOpts?.near || state.pos || (map && map.getCenter());
+  const res = map ? await map.search(q.trim(), near) : [];
+  if (seq !== spSeq || !spOpts) return;
+  spOpts.results = res;
+  $("#spList").innerHTML = res.length ? res.map((pl, i) => {
+    const n = nearCount(pl), d = state.pos ? km(state.pos, pl) : null;
+    return `<button class="place" data-i="${i}"><span class="ic">📍</span><span style="flex:1;overflow:hidden"><b>${esc(pl.name)}</b><small>${esc([pl.cat, pl.addr].filter(Boolean).join(" · "))}${d != null ? " · " + (d < 1 ? Math.round(d * 1000) + "m" : d.toFixed(1) + "km") : ""}</small></span>${n ? `<span class="near">핑 ${n}</span>` : ""}</button>`;
+  }).join("") : `<div class="meta" style="padding:6px 2px">'${esc(q)}' 검색 결과가 없어요. 다른 이름으로 찾아보세요.</div>`;
+}
+function focusPlace(pl) {
+  state.focus = pl; show("s-map");
+  map.setView([pl.lat, pl.lng], 17);
+  focusMarker?.remove(); focusMarker = map.overlay(pl.lat, pl.lng, `<div class="spot">📍 ${esc(pl.name)}</div>`, { z: 6, clickable: false });
+  const n = nearCount(pl);
+  $("#focusChip").textContent = `${pl.name} 주변 핑 ${n}개 · ✕`; $("#focusChip").classList.remove("hidden");
+  renderCards();
+}
+let focusMarker = null;
+function clearFocus() { state.focus = null; focusMarker?.remove(); focusMarker = null; $("#focusChip").classList.add("hidden"); renderCards(); }
+{
+  $("#spBack").onclick = () => closeSearch(true);
+  $("#spInput").addEventListener("input", e => { clearTimeout(spTimer); spTimer = setTimeout(() => runSearch(e.target.value), 300); });
+  $("#spInput").addEventListener("keydown", e => { if (e.key === "Enter") { clearTimeout(spTimer); runSearch(e.target.value); } if (e.key === "Escape") closeSearch(true); });
+  $("#spList").addEventListener("click", e => {
+    const b = e.target.closest(".place"); if (!b || !spOpts) return;
+    const pl = b.dataset.i === "here" ? { name: state.placeLabel || "현재 위치", lat: state.pos.lat, lng: state.pos.lng } : spOpts.results[+b.dataset.i];
+    const o = spOpts; api.log("search_pick", { mode: o.title ? "post" : "map", near_pings: nearCount(pl) });
+    closeSearch(false); o.onPick(pl);
+  });
+}
+
 /* tabs & wiring */
 function show(id) {
   document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
@@ -528,7 +586,9 @@ const handlers = {
   $("#tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) show(b.dataset.s); });
   $("#typeSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; document.querySelectorAll("#typeSeg button").forEach(x => x.classList.toggle("on", x === b)); state.filter.type = b.dataset.v; renderMap(); });
   $("#filterBtn").onclick = openFilter;
-  $("#locateBtn").onclick = () => state.pos ? map.setView([state.pos.lat, state.pos.lng], 17) : toast("위치 권한을 허용해주세요");
+  $("#searchBtn").onclick = () => openSearch({ onPick: focusPlace });
+  $("#focusChip").onclick = clearFocus;
+  $("#locateBtn").onclick = () => { clearFocus(); state.pos ? map.setView([state.pos.lat, state.pos.lng], 17) : toast("위치 권한을 허용해주세요"); };
   $("#fabSight").onclick = () => openPost("sight");
   $("#fabLost").onclick = () => openPost("lost");
   $("#bellBtn").onclick = openBell;

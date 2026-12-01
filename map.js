@@ -45,6 +45,13 @@
           clear: () => { items.forEach(i => i.remove()); items.length = 0; },
         };
       },
+      search: (q, near) => new Promise(res => {
+        new K.services.Places().keywordSearch(q, (r, st) => {
+          if (st !== K.services.Status.OK) return res([]);
+          res(r.map(p => ({ name: p.place_name, addr: p.road_address_name || p.address_name, cat: p.category_group_name || (p.category_name || "").split(" > ").pop(),
+            lat: +p.y, lng: +p.x })));
+        }, near ? { location: LL(near.lat, near.lng), size: 15 } : { size: 15 });
+      }),
       fit(pts) { const b = new K.LatLngBounds(); pts.forEach(p => b.extend(LL(p[0], p[1]))); map.setBounds(b, 60, 40, 140, 40); },
       reverse: ({ lat, lng }) => new Promise(res => {
         geocoder.coord2Address(lng, lat, (r, st) => {
@@ -91,6 +98,13 @@
         };
       },
       fit: pts => map.fitBounds(L.latLngBounds(pts).pad(.4)),
+      search: async (q, near) => {
+        try {
+          const vb = near ? `&viewbox=${near.lng - .05},${near.lat + .04},${near.lng + .05},${near.lat - .04}` : "";
+          const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=ko&countrycodes=kr&limit=10&q=${encodeURIComponent(q)}${vb}`);
+          return (await r.json()).map(p => ({ name: p.name || p.display_name.split(",")[0], addr: p.display_name.split(",").slice(1, 4).join(","), cat: "", lat: +p.lat, lng: +p.lon }));
+        } catch { return []; }
+      },
       reverse: async ({ lat, lng }) => {
         try {
           const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=ko&lat=${lat}&lon=${lng}`);
