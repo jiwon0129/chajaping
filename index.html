@@ -3,48 +3,49 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0BB89B">
+<meta name="theme-color" content="#FFFFFF">
 <title>찾아PING</title>
 <meta name="description" content="잃어버린 물건과 반려동물을, 동네 사람들의 목격핑과 AI 매칭으로 찾아요.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
   <header class="top">
-    <div class="brand">찾아<b>PING</b></div>
-    <button class="loc" id="searchBtn" aria-label="장소 검색"><span class="loc-ic">🔍</span><span class="loc-tx" id="locLabel">위치 확인 중…</span><span class="loc-hint">장소 검색</span></button>
-    <button class="icon-btn" id="bellBtn" aria-label="AI 매칭 알림">🔔<span class="badge hidden" id="bellBadge">0</span></button>
+    <div class="brand"><svg width="24" height="28" viewBox="0 0 24 28" aria-hidden="true"><path d="M12 27s10-9.2 10-16A10 10 0 0 0 2 11c0 6.8 10 16 10 16z" fill="#FFAA42"/><circle cx="12" cy="11" r="4" fill="#fff"/><circle cx="17.5" cy="5" r="2.5" fill="#39BFC5" stroke="#fff" stroke-width="1.5"/></svg><span>찾아<b>PING</b></span></div>
+    <button class="icon-btn" id="bellBtn" aria-label="AI 매칭 알림"><i data-ic="bell"></i><span class="badge hidden" id="bellBadge">0</span></button>
   </header>
+  <div class="search-row"><button class="loc" id="searchBtn" aria-label="장소 검색"><i data-ic="search"></i><span class="loc-hint">장소 검색</span><span class="loc-tx"><i data-ic="map-pin" data-size="14"></i><span id="locLabel">위치 확인 중…</span></span></button></div>
   <div class="mode-banner hidden" id="modeBanner"></div>
 
   <main class="screens">
     <section class="screen on" id="s-map">
       <div id="map"></div>
       <div class="map-top">
-        <button class="pill" id="filterBtn">⚙︎ 필터<span class="badge hidden" id="filterCount"></span></button>
+        <button class="pill" id="filterBtn" aria-label="필터"><i data-ic="sliders-horizontal" data-size="18"></i><span class="badge hidden" id="filterCount"></span></button>
         <div class="seg" id="typeSeg">
           <button data-v="all" class="on">전체</button>
-          <button data-v="lost">분실핑</button>
-          <button data-v="sight">목격핑</button>
+          <button data-v="lost"><span class="dot lost"></span>분실</button>
+          <button data-v="sight"><span class="dot sight"></span>목격</button>
         </div>
       </div>
       <div class="map-side">
-        <button class="icon-btn" id="locateBtn" aria-label="내 위치로">🎯</button>
+        <button class="icon-btn" id="locateBtn" aria-label="내 위치로"><i data-ic="locate-fixed"></i></button>
       </div>
-      <div class="fabs" id="fabs">
-        <button class="fab lost" id="fabLost">🔎 잃어버렸어요</button>
-        <button class="fab sight" id="fabSight">📷 목격핑 올리기</button>
+      <div class="dial-scrim" id="dialScrim"></div>
+      <div class="dial" id="fabs">
+        <button class="dial-opt sight" id="fabSight" aria-label="봤어요, 목격핑 올리기"><span class="lb">봤어요<small>목격핑</small></span><span class="cir"><i data-ic="camera" data-size="24"></i></span></button>
+        <button class="dial-opt lost" id="fabLost" aria-label="잃어버렸어요, 분실핑 올리기"><span class="lb">잃어버렸어요<small>분실핑</small></span><span class="cir"><i data-ic="search" data-size="24" data-sw="2.2"></i></span></button>
+        <button class="dial-main" id="dialBtn" aria-label="핑 올리기" aria-expanded="false"><i data-ic="plus" data-size="28" data-sw="2.4"></i></button>
       </div>
       <div class="drawer"><div class="cards" id="cards"></div></div>
       <button class="pill focus-chip hidden" id="focusChip"></button>
-      <div class="crosshair hidden" id="crosshair">📍</div>
+      <div class="crosshair hidden" id="crosshair"><i data-ic="map-pin" data-size="40" data-sw="2.2"></i></div>
       <div class="picker-bar hidden" id="pickerBar">
-        <div style="font-size:13px;margin-bottom:8px">지도를 움직여 핀 끝을 정확한 위치에 맞춰주세요</div>
-        <div class="btns"><button class="btn ghost" id="pickCancel">취소</button><button class="btn" id="pickOk">이 위치로</button></div>
+        <div class="meta" style="margin-bottom:8px">지도를 움직여 핀 끝을 정확한 위치에 맞춰주세요</div>
+        <div class="btns"><button class="btn ghost sm" id="pickCancel">취소</button><button class="btn sm" id="pickOk">이 위치로</button></div>
       </div>
     </section>
 
@@ -74,29 +75,31 @@
       <div class="section">
         <h2 class="h">마이</h2>
         <label class="f">닉네임</label>
-        <div class="btns" style="align-items:center"><input class="in" id="nickInput" maxlength="12"><button class="btn" id="nickSave" style="margin:0;width:auto;padding:12px 16px">저장</button></div>
+        <div class="btns" style="align-items:center"><input class="in" id="nickInput" maxlength="12"><button class="btn sm" id="nickSave" style="width:auto;padding:0 18px">저장</button></div>
         <div class="stat" style="margin-top:14px" id="myStats"></div>
-        <h3 class="h" style="font-size:19px">내가 올린 핑</h3>
+        <h3 class="h">내가 올린 핑</h3>
         <div id="myList"></div>
-        <h3 class="h" style="font-size:19px">우리 동네 파인더 랭킹</h3>
+        <h3 class="h">우리 동네 파인더 랭킹</h3>
         <div id="rankList"></div>
-        <a class="btn ghost hidden" id="feedbackLink" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none">📝 테스트 피드백 남기기</a>
+        <a class="btn ghost hidden" id="feedbackLink" target="_blank" rel="noopener">테스트 피드백 남기기</a>
         <p class="meta" style="margin-top:14px">사례금 송금은 아직 실제 결제와 연결되지 않은 시뮬레이션이에요. 사진은 공개되니 얼굴·카드번호가 보이지 않게 찍어주세요.</p>
       </div>
     </section>
   </main>
 
   <div class="search-panel hidden" id="searchPanel" role="dialog" aria-label="장소 검색">
-    <div class="sp-top"><button class="icon-btn" id="spBack" aria-label="닫기">←</button><input class="in" id="spInput" type="search" enterkeyhint="search" placeholder="장소 검색 (예: 중앙도서관, 학생회관)" autocomplete="off"></div>
+    <div class="sp-top"><button class="icon-btn" id="spBack" aria-label="닫기"><i data-ic="arrow-left"></i></button><input class="in" id="spInput" type="search" enterkeyhint="search" placeholder="장소 검색 (예: 중앙도서관, 학생회관)" autocomplete="off"></div>
     <div class="sp-title" id="spTitle"></div>
     <div id="spList"></div>
   </div>
 
+  <div class="island hidden" id="island" role="status" aria-live="polite"></div>
+
   <nav class="tabs" id="tabs">
-    <button data-s="s-map" class="on"><span>🗺️</span>지도</button>
-    <button data-s="s-feed"><span>📋</span>찾아요</button>
-    <button data-s="s-chat"><span>💬</span>채팅<i class="badge hidden" id="chatBadge" style="top:4px;right:28%"></i></button>
-    <button data-s="s-me"><span>🙂</span>마이</button>
+    <button data-s="s-map" class="on"><i data-ic="map" data-size="22"></i>지도</button>
+    <button data-s="s-feed"><i data-ic="list" data-size="22"></i>찾아요</button>
+    <button data-s="s-chat"><i data-ic="message-circle" data-size="22"></i>채팅<i class="badge hidden" id="chatBadge"></i></button>
+    <button data-s="s-me"><i data-ic="user" data-size="22"></i>마이</button>
   </nav>
 </div>
 <div id="sheetRoot"></div>
@@ -104,6 +107,7 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script src="config.js"></script>
+<script src="icons.js"></script>
 <script src="map.js"></script>
 <script type="module" src="app.js"></script>
 </body>

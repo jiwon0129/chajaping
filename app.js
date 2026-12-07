@@ -3,10 +3,13 @@ const C = window.CHAJAPING_CONFIG || {};
 const LIVE = !!(C.SUPABASE_URL && C.SUPABASE_ANON_KEY);
 const CENTER = C.DEFAULT_CENTER || [37.46, 126.952];
 
-const CATS = [["지갑","👛"],["휴대폰","📱"],["이어폰","🎧"],["가방","🎒"],["열쇠","🔑"],["카드/신분증","💳"],["우산","☂️"],["의류","🧥"],["전자기기","💻"],["강아지","🐶"],["고양이","🐱"],["기타","📦"]];
+const CATS = [["지갑","wallet"],["휴대폰","smartphone"],["이어폰","headphones"],["가방","backpack"],["열쇠","key-round"],["카드/신분증","id-card"],["우산","umbrella"],["의류","shirt"],["전자기기","laptop"],["강아지","dog"],["고양이","cat"],["기타","package"]];
 const COLORS = [["검정","#222"],["흰색","#fff"],["회색","#999"],["갈색","#8B5A2B"],["베이지","#E3D3B0"],["빨강","#D33"],["주황","#F08A24"],["노랑","#F2C531"],["초록","#3A9A4A"],["파랑","#2F6FE0"],["남색","#23306B"],["보라","#7A4BC2"],["분홍","#F08DB2"],["은색","#C8CCD0"],["금색","#C9A23A"],["기타","linear-gradient(45deg,#f66,#6cf)"]];
 const PETS = ["강아지","고양이"];
-const emoji = c => (CATS.find(x => x[0] === c) || CATS[11])[1];
+const catIcon = c => (CATS.find(x => x[0] === c) || CATS[11])[1];
+const emoji = (c, size = 24) => icon(catIcon(c), size); // 이름은 그대로 두고 Lucide 아이콘을 돌려줌
+const typeIcon = (t, size = 18, sw = 2.1) => icon(t === "lost" ? "search" : "camera", size, sw);
+const typeTag = t => `<span class="tag ${t}">${t === "lost" ? "분실" : "목격"}</span>`;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, ch => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" })[ch]);
 const safeUrl = u => (typeof u === "string" && (u.startsWith("https://") || u.startsWith("data:image/"))) ? u : "";
 const $ = s => document.querySelector(s);
@@ -21,6 +24,7 @@ const state = {
 };
 
 /* ---------------- helpers ---------------- */
+document.querySelectorAll("[data-ic]").forEach(el => { el.outerHTML = icon(el.dataset.ic, +(el.dataset.size || 20), +(el.dataset.sw || 2)); });
 function km(a, b) {
   const R = 6371, r = d => d * Math.PI / 180;
   const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
@@ -151,7 +155,7 @@ async function initMap() {
 }
 function pinHtml(p) {
   const img = safeUrl(p.photo_url);
-  return `<div class="pin ${p.type}${p.is_demo ? " demo" : ""}"><div class="c">${img ? `<img src="${esc(img)}" alt="">` : emoji(p.category)}</div><div class="t"></div></div>`;
+  return `<div class="pin ${p.type}${p.is_demo ? " demo" : ""}" aria-label="${p.type === "lost" ? "분실핑" : "목격핑"}"><div class="c">${img ? `<img src="${esc(img)}" alt="">` : `<span>${typeIcon(p.type)}</span>`}</div>${p.type === "sight" ? '<div class="t"></div>' : ""}</div>`;
 }
 function visible() {
   const f = state.filter, since = f.days ? Date.now() - f.days * 864e5 : 0;
@@ -172,9 +176,9 @@ function renderCards() {
   const list = visible().map(p => ({ p, d: km(ref, p) })).sort((a, b) => a.d - b.d).slice(0, 15);
   $("#cards").innerHTML = list.length ? list.map(({ p }) => `
     <button class="mini" data-id="${esc(p.id)}">${thumb(p)}
-      <div style="overflow:hidden"><span class="tag ${p.type}">${p.type === "lost" ? "분실핑" : "목격핑"}</span>${p.reward ? `<span class="tag gold">${won(p.reward)}</span>` : ""}${p.is_demo ? '<span class="tag demo">예시</span>' : ""}
-      <h4>${esc(p.title || p.category)}</h4><div class="meta">${dist(p)} · ${ago(p.created_at)}</div></div></button>`).join("")
-    : `<div class="mini" style="justify-content:center;color:var(--muted)">조건에 맞는 핑이 없어요</div>`;
+      <div style="overflow:hidden;flex:1"><div class="tags">${typeTag(p.type)}${p.reward ? `<span class="tag gold">사례금 ${won(p.reward)}</span>` : ""}${p.is_demo ? '<span class="tag demo">예시</span>' : ""}</div>
+      <h4>${esc(p.title || p.category)}</h4><div class="meta">${esc(p.place_label ? p.place_label + " · " : "")}${dist(p)} · ${ago(p.created_at)}</div></div></button>`).join("")
+    : `<div class="mini" style="justify-content:center"><span class="meta">조건에 맞는 핑이 없어요</span></div>`;
 }
 function thumb(p, size) {
   const img = safeUrl(p.photo_url), st = size ? `style="width:${size}px;height:${size}px"` : "";
@@ -197,7 +201,7 @@ const reverse = ll => map.reverse(ll);
 function sheet(html, onClose) {
   closeSheet();
   const v = document.createElement("div"); v.className = "veil"; v.id = "veil";
-  v.innerHTML = `<div class="sheet" role="dialog"><div class="grab"></div><button class="close" aria-label="닫기">✕</button>${html}</div>`;
+  v.innerHTML = `<div class="sheet" role="dialog"><div class="grab"></div><button class="close" aria-label="닫기">${icon("x", 18)}</button>${html}</div>`;
   v.addEventListener("click", e => { if (e.target === v || e.target.closest(".close")) { closeSheet(); onClose && onClose(); } });
   $("#sheetRoot").appendChild(v);
   return v.querySelector(".sheet");
@@ -208,10 +212,10 @@ function closeSheet() { $("#veil")?.remove(); state.openChat = null; }
 function openFilter() {
   const f = state.filter, tmp = { cats: new Set(f.cats), colors: new Set(f.colors), days: f.days };
   const s = sheet(`<h3>필터</h3>
-    <label class="f">종류</label><div class="chips" id="fc">${CATS.map(([c, e]) => `<button class="chip${tmp.cats.has(c) ? " on" : ""}" data-v="${c}">${e} ${c}</button>`).join("")}</div>
-    <label class="f">색상</label><div class="chips" id="fo">${COLORS.map(([c, h]) => `<button class="chip${tmp.colors.has(c) ? " on" : ""}" data-v="${c}"><i style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${h};border:1px solid #0002;margin-right:4px"></i>${c}</button>`).join("")}</div>
+    <label class="f">종류</label><div class="chips" id="fc">${CATS.map(([c, e]) => `<button class="chip${tmp.cats.has(c) ? " on" : ""}" data-v="${c}">${icon(e, 16)}${c}</button>`).join("")}</div>
+    <label class="f">색상</label><div class="chips" id="fo">${COLORS.map(([c, h]) => `<button class="chip${tmp.colors.has(c) ? " on" : ""}" data-v="${c}"><i class="sw" style="background:${h}"></i>${c}</button>`).join("")}</div>
     <label class="f">기간</label><div class="chips" id="fd">${[[0, "전체"], [1, "24시간"], [3, "3일"], [7, "7일"], [30, "30일"]].map(([d, l]) => `<button class="chip${tmp.days === d ? " on" : ""}" data-v="${d}">${l}</button>`).join("")}</div>
-    <div class="btns"><button class="btn ghost" id="fReset">초기화</button><button class="btn" id="fApply">적용</button></div>`);
+    <div class="btns"><button class="btn ghost" id="fReset">초기화</button><button class="btn" id="fApply">적용하기</button></div>`);
   const toggle = (box, set) => s.querySelector(box).addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; b.classList.toggle("on"); set.has(b.dataset.v) ? set.delete(b.dataset.v) : set.add(b.dataset.v); });
   toggle("#fc", tmp.cats); toggle("#fo", tmp.colors);
   s.querySelector("#fd").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; s.querySelectorAll("#fd .chip").forEach(x => x.classList.remove("on")); b.classList.add("on"); tmp.days = +b.dataset.v; });
@@ -238,18 +242,19 @@ function openPost(type) {
 }
 function renderPost() {
   const d = draft, lost = d.type === "lost";
-  const s = sheet(`<h3>${lost ? "🔎 분실핑 등록" : "📷 목격핑 올리기"}</h3>
-    <button class="photo-drop" id="pDrop" type="button" style="width:100%">${d.photoUrl ? `<img src="${esc(d.photoUrl)}" alt="">` : `<div>📷<br><b>${lost ? "잃어버린 물건 사진 (있으면 매칭 정확도↑)" : "사진 찍기 / 고르기 (필수)"}</b><br><small>AI가 종류·색·특징을 자동으로 채워요</small></div>`}</button>
+  const aiC = d.ai && !d.ai.demo && !d.ai.error ? d.ai : null;
+  const s = sheet(`<h3>${lost ? "분실핑 등록" : "목격핑 올리기"} ${typeTag(d.type)}</h3>
+    <div class="${d.analyzing ? "analyzing" : ""}"><button class="photo-drop" id="pDrop" type="button" style="width:100%">${d.photoUrl ? `<img src="${esc(d.photoUrl)}" alt="">` : `<div>${icon("image-plus", 28, 1.8)}<b>${lost ? "잃어버린 물건 사진 (있으면 매칭 정확도↑)" : "사진 찍기 / 고르기 (필수)"}</b><small>AI가 종류·색·특징을 자동으로 채워요</small></div>`}</button></div>
     <div id="aiBox">${aiBoxHtml()}</div>
-    <label class="f">종류</label><div class="chips" id="pc">${CATS.map(([c, e]) => `<button class="chip${d.category === c ? " on" : ""}" data-v="${c}">${e} ${c}</button>`).join("")}</div>
-    <label class="f">색상</label><div class="chips" id="po">${COLORS.map(([c, h]) => `<button class="chip${d.color === c ? " on" : ""}" data-v="${c}"><i style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${h};border:1px solid #0002;margin-right:4px"></i>${c}</button>`).join("")}</div>
-    <label class="f">제목</label><input class="in" id="pTitle" maxlength="30" value="${esc(d.title)}" placeholder="예: 갈색 가죽 반지갑">
-    <label class="f">설명 <small>(선택 · 비워두면 AI 설명이 들어가요)</small></label><textarea class="in" id="pDesc" maxlength="400" placeholder="${lost ? "특징, 잃어버린 상황 등" : "어디서 어떤 상태로 봤는지"}">${esc(d.description)}</textarea>
-    <label class="f">위치</label><div class="btns" style="align-items:center"><div class="in" style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">📍 ${esc(d.place || "현재 위치")}</div></div>
-    <div class="btns" style="margin-top:6px"><button class="btn ghost" id="pSearch" style="margin:0;padding:10px">🔍 장소 검색</button><button class="btn ghost" id="pPick" style="margin:0;padding:10px">🗺️ 지도에서 고르기</button></div>
-    ${lost ? `<label class="f">잃어버린 시각</label><input class="in" type="datetime-local" id="pWhen" value="${esc(d.whenLocal)}">
-    <label class="f">사례금 <small>(선택)</small></label><input class="in" id="pReward" inputmode="numeric" placeholder="예: 30000" value="${esc(d.reward)}">` : ""}
-    <button class="btn ${lost ? "lost" : ""}" id="pSubmit">${lost ? "분실핑 등록하기" : "목격핑 올리기"}</button>`, () => {});
+    <label class="f">종류 <small>${aiC ? "AI가 골랐어요 · 틀리면 바꿔주세요" : "골라주세요"}</small></label><div class="chips" id="pc">${CATS.map(([c, e]) => `<button class="chip${d.category === c ? " on" : ""}${aiC && aiC.category === c ? " ai-pick" : ""}" data-v="${c}">${icon(e, 16)}${c}</button>`).join("")}</div>
+    <label class="f">색상</label><div class="chips" id="po">${COLORS.map(([c, h]) => `<button class="chip${d.color === c ? " on" : ""}${aiC && aiC.color === c ? " ai-pick" : ""}" data-v="${c}"><i class="sw" style="background:${h}"></i>${c}</button>`).join("")}</div>
+    <label class="f">제목 <small>${aiC ? "AI 제안 · 고쳐도 돼요" : "직접 입력"}</small></label><input class="in" id="pTitle" maxlength="30" value="${esc(d.title)}" placeholder="예: 갈색 가죽 반지갑">
+    <label class="f">메모 <small>선택 · 직접 입력 · 비우면 AI 설명이 들어가요</small></label><textarea class="in" id="pDesc" maxlength="400" placeholder="${lost ? "특징, 잃어버린 상황 등" : "어디서 어떤 상태로 봤는지"}">${esc(d.description)}</textarea>
+    <label class="f">${lost ? "어디서 잃어버렸나요?" : "어디서 봤나요?"} <small>직접 입력</small></label><div class="in" style="display:flex;align-items:center;gap:8px;overflow:hidden;white-space:nowrap">${icon("map-pin", 18)}<span style="overflow:hidden;text-overflow:ellipsis">${esc(d.place || "현재 위치")}</span></div>
+    <div class="btns" style="margin-top:8px"><button class="btn ghost sm" id="pSearch">${icon("search", 16)}장소 검색</button><button class="btn ghost sm" id="pPick">${icon("map", 16)}지도에서 고르기</button></div>
+    ${lost ? `<label class="f">잃어버린 시각 <small>직접 입력</small></label><input class="in" type="datetime-local" id="pWhen" value="${esc(d.whenLocal)}">
+    <label class="f">사례금 <small>선택</small></label><input class="in" id="pReward" inputmode="numeric" placeholder="예: 30000" value="${esc(d.reward)}">` : ""}
+    <button class="btn ${lost ? "lost" : "sight"}" id="pSubmit">${lost ? `${icon("search", 20)}분실핑 등록하기` : `${icon("camera", 22)}목격핑 등록하기`}</button>`, () => {});
   s.querySelector("#pDrop").onclick = () => { $("#fileInput").value = ""; $("#fileInput").click(); };
   const single = (box, key) => s.querySelector(box).addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; s.querySelectorAll(box + " .chip").forEach(x => x.classList.remove("on")); b.classList.add("on"); d[key] = b.dataset.v; });
   single("#pc", "category"); single("#po", "color");
@@ -262,12 +267,12 @@ function renderPost() {
 }
 function aiBoxHtml() {
   const d = draft;
-  if (d.analyzing) return `<div class="ai-box"><span class="spin"></span> AI가 사진을 분석하고 있어요…</div>`;
+  if (d.analyzing) return `<div class="ai-box"><div class="hd"><span class="spin"></span>AI가 사진을 보고 있어요</div>종류·색·특징을 찾는 중이에요. 몇 초 걸려요.</div>`;
   if (!d.ai) return "";
-  if (d.ai.error) return `<div class="warn">AI 분석 실패: ${esc(d.ai.error)} — 직접 입력해주세요</div>`;
-  if (d.ai.demo) return `<div class="ai-box">데모 모드라 실제 AI 분석은 꺼져 있어요. Supabase 연결 후 동작해요.</div>`;
-  return `<div class="ai-box">✨ AI가 채웠어요 · 틀리면 고쳐주세요<br><b>${esc(d.ai.title)}</b> — ${esc(d.ai.description)}${(d.ai.features || []).length ? `<br><small>특징: ${esc(d.ai.features.join(", "))}</small>` : ""}</div>
-    ${d.ai.privacy_warning ? `<div class="warn">⚠️ 개인정보가 보일 수 있어요: ${esc(d.ai.privacy_warning)}. 다시 찍는 걸 권장해요.</div>` : ""}`;
+  if (d.ai.error) return `<div class="warn">${icon("triangle-alert", 18)}<span>AI 분석 실패: ${esc(d.ai.error)} — 직접 입력해주세요</span></div>`;
+  if (d.ai.demo) return `<div class="ai-box"><div class="hd">${icon("sparkles", 16)}데모 모드</div>실제 AI 분석은 꺼져 있어요. Supabase 연결 후 동작해요.</div>`;
+  return `<div class="ai-box"><div class="hd">${icon("sparkles", 16)}AI가 사진을 보고 채웠어요<small>틀리면 고쳐주세요</small></div><b style="color:var(--text)">${esc(d.ai.title)}</b> — ${esc(d.ai.description)}${(d.ai.features || []).length ? `<br><small>특징: ${esc(d.ai.features.join(", "))}</small>` : ""}</div>
+    ${d.ai.privacy_warning ? `<div class="warn">${icon("triangle-alert", 18)}<span>개인정보가 보일 수 있어요: ${esc(d.ai.privacy_warning)}. 다시 찍는 걸 권장해요.</span></div>` : ""}`;
 }
 $("#fileInput").addEventListener("change", async e => {
   const file = e.target.files[0]; if (!file || !draft) return;
@@ -316,7 +321,7 @@ async function submitPost(btn) {
   if (!d.category) return toast("종류를 골라주세요");
   if (lost && !d.photoBlob && !d.title.trim()) return toast("사진이 없으면 제목을 적어주세요");
   if (d.analyzing) return toast("AI 분석이 끝날 때까지 잠시만요");
-  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 등록 중…';
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>등록 중…';
   try {
     const photo_url = d.photoBlob ? await api.upload(d.photoBlob) : null;
     const ai = d.ai && !d.ai.error && !d.ai.demo ? d.ai : null;
@@ -334,12 +339,14 @@ async function submitPost(btn) {
       ai_title_kept: ai ? row.title === ai.title : null, desc_by_ai: ai ? !d.description.trim() : null });
     state.pings.unshift(p); draft = null; closeSheet(); renderAll();
     map.setView([p.lat, p.lng], 17);
-    toast("등록됐어요! AI가 매칭 후보를 찾는 중…");
+    toast("등록됐어요. AI가 매칭 후보를 찾고 있어요");
     try {
       const r = await api.match(p.id);
       api.log("match_run", { ping: p.id, found: r.matches.length, checked: r.checked });
       state.matches = await api.matches(); renderAll();
-      toast(r.matches.length ? `🎉 비슷한 ${lost ? "목격핑" : "분실핑"} ${r.matches.length}건을 찾았어요! 🔔를 확인해보세요` : `아직 비슷한 핑이 없어요. 새로 올라오면 다시 비교해요`, 4000);
+      const best = matchesOf(p)[0];
+      if (r.matches.length && best) showIsland(best);
+      else toast(r.matches.length ? `비슷한 ${lost ? "목격핑" : "분실핑"} ${r.matches.length}건을 찾았어요. 종 아이콘을 확인해보세요` : `아직 비슷한 핑이 없어요. 새로 올라오면 다시 비교해요`, 4000);
     } catch (err) { toast("매칭 중 오류: " + err.message, 4000); }
   } catch (err) { btn.disabled = false; btn.textContent = "다시 시도"; toast("등록 실패: " + err.message, 4000); }
 }
@@ -356,27 +363,27 @@ function openDetail(id) {
   const p = byId(id); if (!p) return;
   const img = safeUrl(p.photo_url), ms = matchesOf(p), own = mine(p);
   const s = sheet(`
-    ${img ? `<img class="hero-img" src="${esc(img)}" alt="">` : `<div class="hero-emoji thumb ${p.type}" style="width:100%">${emoji(p.category)}</div>`}
-    <div style="margin-top:12px"><span class="tag ${p.type}">${p.type === "lost" ? "분실핑" : "목격핑"}</span>${p.reward ? `<span class="tag gold">사례금 ${won(p.reward)}</span>` : ""}${p.is_demo ? '<span class="tag demo">예시 데이터</span>' : ""}${p.status === "resolved" ? '<span class="tag sight">해결됨</span>' : ""}</div>
+    ${img ? `<img class="hero-img" src="${esc(img)}" alt="">` : `<div class="hero-emoji thumb ${p.type}" style="width:100%">${emoji(p.category, 64)}</div>`}
+    <div class="tags" style="margin-top:12px">${typeTag(p.type)}${p.reward ? `<span class="tag gold">사례금 ${won(p.reward)}</span>` : ""}${p.is_demo ? '<span class="tag demo">예시 데이터</span>' : ""}${p.status === "resolved" ? '<span class="tag done">해결됨</span>' : ""}</div>
     <h3 style="margin-top:6px">${esc(p.title || p.category)}</h3>
-    <dl class="kv"><dt>종류</dt><dd>${emoji(p.category)} ${esc(p.category)}</dd><dt>색상</dt><dd>${esc(p.color || "-")}</dd>
+    <dl class="kv"><dt>종류</dt><dd style="display:flex;align-items:center;gap:6px">${emoji(p.category, 18)}${esc(p.category)}</dd><dt>색상</dt><dd>${esc(p.color || "-")}</dd>
       <dt>위치</dt><dd>${esc(p.place_label || "-")} · ${dist(p)}</dd><dt>${p.type === "lost" ? "잃어버린 때" : "목격한 때"}</dt><dd>${ago(p.happened_at || p.created_at)}</dd><dt>올린 사람</dt><dd>${esc(p.nickname)}</dd></dl>
     ${p.description ? `<p>${esc(p.description)}</p>` : ""}
-    ${p.ai_description ? `<div class="ai-box">✨ AI 사진 분석: ${esc(p.ai_description)}${(p.ai_tags || []).length ? `<br><small>특징: ${esc(p.ai_tags.join(", "))}</small>` : ""}</div>` : ""}
-    ${p.type === "lost" && PETS.includes(p.category) ? `<button class="btn ghost" id="dRoute">🐾 목격 기록으로 이동 경로 보기</button>` : ""}
-    <h3 style="font-size:18px;margin-top:18px">AI 매칭 ${ms.length}건</h3>
+    ${p.ai_description ? `<div class="ai-box"><div class="hd">${icon("sparkles", 16)}AI 사진 분석</div>${esc(p.ai_description)}${(p.ai_tags || []).length ? `<br><small>특징: ${esc(p.ai_tags.join(", "))}</small>` : ""}</div>` : ""}
+    ${p.type === "lost" && PETS.includes(p.category) ? `<button class="btn ghost" id="dRoute">${icon("paw-print", 18)}목격 기록으로 이동 경로 보기</button>` : ""}
+    <h3 style="font-size:19px;font-weight:700;margin-top:24px;justify-content:space-between">AI 매칭 ${ms.length}건${ms.length ? '<small class="meta" style="font-weight:500">유사도 높은 순</small>' : ""}</h3>
     <div id="dMatches">${ms.length ? ms.map(m => matchRow(m, p)).join("") : `<div class="meta">아직 매칭된 ${p.type === "lost" ? "목격핑" : "분실핑"}이 없어요.</div>`}</div>
-    ${!own ? `<button class="btn" id="dHelp">${p.type === "lost" ? "📷 이거 본 것 같아요 → 목격핑 올리기" : "🔎 내 물건 같아요 → 분실핑 등록"}</button>` : ""}
-    ${own ? `<div class="btns">${p.status === "open" ? `<button class="btn" id="dDone">✅ 찾았어요</button>` : ""}<button class="btn ghost" id="dDel">삭제</button></div>` : ""}`);
+    ${!own ? `<button class="btn ${p.type === "lost" ? "sight" : "lost"}" id="dHelp">${p.type === "lost" ? `${icon("camera", 22)}이거 본 것 같아요` : `${icon("search", 20)}내 물건 같아요`}</button>` : ""}
+    ${own ? `<div class="btns">${p.status === "open" ? `<button class="btn" id="dDone">${icon("circle-check", 20)}찾았어요</button>` : ""}<button class="btn ghost" id="dDel">${icon("trash-2", 18)}삭제</button></div>` : ""}`);
   s.querySelector("#dRoute")?.addEventListener("click", () => { closeSheet(); showRoute(p); });
   s.querySelector("#dHelp")?.addEventListener("click", () => { const t = p.type === "lost" ? "sight" : "lost"; draft = newDraft(t); draft.category = p.category; draft.color = p.color || ""; openPost(t); });
-  s.querySelector("#dDone")?.addEventListener("click", async () => { await api.update(p.id, { status: "resolved" }); p.status = "resolved"; api.log("resolved", { type: p.type, reward: p.reward }); closeSheet(); renderAll(); toast("축하해요! 🎉 해결로 표시했어요"); });
+  s.querySelector("#dDone")?.addEventListener("click", async () => { await api.update(p.id, { status: "resolved" }); p.status = "resolved"; api.log("resolved", { type: p.type, reward: p.reward }); closeSheet(); renderAll(); toast("축하해요! 해결로 표시했어요"); });
   s.querySelector("#dDel")?.addEventListener("click", async e => {
     if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "한 번 더 누르면 삭제"; return; }
     await api.remove(p.id); state.pings = state.pings.filter(x => x.id !== p.id); closeSheet(); renderAll(); toast("삭제했어요");
   });
   s.querySelector("#dMatches").addEventListener("click", e => {
-    const b = e.target.closest("button"); if (!b) return;
+    const b = e.target.closest("button[data-act]"); if (!b) return;
     const m = state.matches.find(x => x.id === b.dataset.m);
     if (b.dataset.act === "open") openDetail(b.dataset.p);
     if (b.dataset.act === "chat") openChat(m);
@@ -385,12 +392,16 @@ function openDetail(id) {
 }
 function matchRow(m, base) {
   const otherId = m.lost_id === base.id ? m.sight_id : m.lost_id, o = byId(otherId); if (!o) return "";
-  const canAct = myMatch(m);
-  return `<div class="row" style="flex-wrap:wrap">${thumb(o, 52)}<div class="grow"><h4>${esc(o.title || o.category)}</h4><div class="meta">${dist(o)} · ${ago(o.created_at)} · ${esc(o.nickname)}</div></div><div class="score">${m.score}%</div>
-    <div class="meta" style="width:100%">🤖 ${esc(m.reason || "")}</div>
-    <div class="btns" style="width:100%"><button class="btn ghost" style="margin:6px 0 0;padding:10px" data-act="open" data-p="${esc(o.id)}">보기</button>
-    ${canAct ? (m.verdict ? `<div class="meta" style="align-self:center;margin-top:6px">판정: ${m.verdict === "correct" ? "👍 맞아요" : "👎 아니에요"}</div>` : `<button class="btn ghost" style="margin:6px 0 0;padding:10px" data-act="yes" data-m="${esc(m.id)}">👍 맞아요</button><button class="btn ghost" style="margin:6px 0 0;padding:10px" data-act="no" data-m="${esc(m.id)}">👎 아니에요</button>`)
-      + (m.verdict !== "wrong" ? `<button class="btn" style="margin:6px 0 0;padding:10px" data-act="chat" data-m="${esc(m.id)}">💬 채팅</button>` : "") : ""}</div></div>`;
+  const canAct = myMatch(m), sc = Math.max(0, Math.min(100, Math.round(m.score)));
+  return `<div class="match">
+    <button class="top-row" data-act="open" data-p="${esc(o.id)}">${thumb(o, 56)}<div class="grow">${typeTag(o.type)}<h4>${esc(o.title || o.category)}</h4><div class="meta">${dist(o)} · ${ago(o.created_at)} · ${esc(o.nickname)}</div></div>
+      <div class="sim"><small>AI 유사도</small><b>${sc}<span>/100</span></b></div></button>
+    <div class="bar"><i style="width:${sc}%"></i></div>
+    ${m.reason ? `<div class="why"><b>왜 비슷한가요?</b>${esc(m.reason)}</div>` : ""}
+    <div class="note">같은 물건일 확률이 아니라, 사진·위치·시간이 얼마나 비슷한지 나타낸 점수예요.</div>
+    ${canAct && m.verdict !== "wrong" ? `<button class="btn" style="margin:0" data-act="chat" data-m="${esc(m.id)}">${icon("message-circle", 20)}채팅으로 확인하기</button>` : ""}
+    ${canAct ? (m.verdict ? `<div class="meta">내 판정: ${m.verdict === "correct" ? "맞아요" : "아니에요"}</div>` : `<div class="fb"><span>이 매칭이 맞나요?</span><button class="btn soft" data-act="yes" data-m="${esc(m.id)}">맞아요</button><button class="btn ghost" data-act="no" data-m="${esc(m.id)}">아니에요</button></div>`) : ""}
+  </div>`;
 }
 async function setVerdict(m, v, then) {
   try { await api.verdict(m.id, v); m.verdict = v; api.log("verdict", { match: m.id, score: m.score, rule: m.rule_score, verdict: v }); toast(v === "correct" ? "고마워요! 채팅으로 연결해볼까요?" : "알려줘서 고마워요. AI 개선에 쓸게요"); then && then(); }
@@ -416,8 +427,8 @@ function showRoute(p) {
   map.fit([...pts, center]);
   api.log("route_view", { ping: p.id, sightings: sights.length });
   toast(note, 5000);
-  const bar = document.createElement("button"); bar.className = "pill"; bar.textContent = "✕ 경로 닫기";
-  bar.style.cssText = "position:absolute;left:50%;top:62px;transform:translateX(-50%);z-index:600";
+  const bar = document.createElement("button"); bar.className = "pill"; bar.textContent = "경로 닫기  ✕";
+  bar.style.cssText = "position:absolute;left:50%;top:60px;transform:translateX(-50%);z-index:600";
   bar.onclick = () => { routeLayer.clear(); bar.remove(); }; $("#s-map").appendChild(bar);
 }
 
@@ -433,10 +444,32 @@ function openBell() {
   const s = sheet(`<h3>AI 매칭 알림</h3>${list.length ? list.map(m => {
     const l = byId(m.lost_id), si = byId(m.sight_id); if (!l || !si) return "";
     const other = mine(l) ? si : l;
-    return `<button class="row" data-p="${esc(other.id)}">${thumb(other, 52)}<div class="grow"><h4>${esc(other.title || other.category)}</h4><div class="meta">내 ${mine(l) ? "분실핑" : "목격핑"} “${esc((mine(l) ? l : si).title)}”과 비슷해요 · ${ago(m.created_at)}</div></div><div class="score">${m.score}%</div></button>`;
+    return `<button class="row" data-p="${esc(other.id)}">${thumb(other, 56)}<div class="grow"><div class="tags">${typeTag(other.type)}<span class="tag ai">${icon("sparkles", 12)}AI 매칭</span></div><h4>${esc(other.title || other.category)}</h4><div class="meta">내 ${mine(l) ? "분실핑" : "목격핑"} “${esc((mine(l) ? l : si).title)}”과 비슷해요 · ${ago(m.created_at)}</div></div><div class="sim"><small>유사도</small><b>${Math.round(m.score)}</b></div></button>`;
   }).join("") : `<div class="empty">아직 매칭 알림이 없어요.<br>핑을 올리면 AI가 비슷한 핑을 찾아 알려드려요.</div>`}`);
   s.addEventListener("click", e => { const b = e.target.closest(".row"); if (b) openDetail(b.dataset.p); });
 }
+
+/* 새 매칭 알림 카드 — 흰 카드 + 버터 옐로우 (Cult UI「Dynamic Island」 흐름을 리뉴얼 색으로) */
+let islandT;
+function showIsland(m) {
+  const l = byId(m.lost_id), si = byId(m.sight_id);
+  if (!l || !si) { toast(`새 AI 매칭이 있어요 (유사도 ${Math.round(m.score)}) — 종 아이콘을 눌러보세요`, 4000); return; }
+  const own = mine(l) ? l : si, other = own === l ? si : l, el = $("#island");
+  document.querySelectorAll(".toast").forEach(t => t.remove());
+  el.innerHTML = `<div class="top-row"><div class="th">${thumb(other, 48)}<span class="spark">${icon("sparkles", 11)}</span></div>
+      <div style="min-width:0;flex:1"><div class="kicker">새 AI 매칭 · 유사도 ${Math.round(m.score)}</div><b>내 ${own.type === "lost" ? "분실핑" : "목격핑"}과 비슷한 ${other.type === "lost" ? "분실핑" : "목격핑"}</b></div>
+      <button class="x" type="button" data-a="close" aria-label="알림 닫기">${icon("x", 18)}</button></div>
+    <button class="btn" type="button" data-a="open">확인하기</button>`;
+  el.classList.remove("hidden");
+  el.onclick = e => {
+    const a = e.target.closest("button")?.dataset.a;
+    if (a === "open") { hideIsland(); api.log("island_open", { match: m.id, score: m.score }); openDetail(own.id); }
+    if (a === "close") hideIsland();
+  };
+  clearTimeout(islandT); islandT = setTimeout(hideIsland, 12000);
+  api.log("island_show", { match: m.id, score: m.score });
+}
+function hideIsland() { clearTimeout(islandT); $("#island").classList.add("hidden"); }
 
 /* feed */
 function renderFeed() {
@@ -457,15 +490,15 @@ function renderChatList() {
   $("#chatList").innerHTML = list.length ? list.map(m => {
     const l = byId(m.lost_id), si = byId(m.sight_id); if (!l || !si) return "";
     const other = mine(l) ? si : l;
-    return `<button class="row" data-m="${esc(m.id)}">${thumb(l)}<div class="grow"><h4>${esc(l.title)} ↔ ${esc(other.nickname)}</h4><div class="meta">매칭 ${m.score}% ${l.reward ? "· 사례금 " + won(l.reward) : ""}</div></div>›</button>`;
+    return `<button class="row" data-m="${esc(m.id)}">${thumb(l)}<div class="grow"><h4>${esc(l.title)}</h4><div class="meta">${esc(other.nickname)} · 유사도 ${Math.round(m.score)}${l.reward ? " · 사례금 " + won(l.reward) : ""}</div></div>${icon("chevron-right", 20)}</button>`;
   }).join("") : `<div class="empty">매칭된 상대가 생기면 여기서 대화할 수 있어요.</div>`;
 }
 async function openChat(m) {
   const l = byId(m.lost_id), si = byId(m.sight_id), iAmLoser = mine(l);
-  const s = sheet(`<h3>${esc(l.title)} · ${m.score}%</h3>
+  const s = sheet(`<h3>${esc(l.title)}</h3>
     <div class="chat"><div class="msgs" id="msgs"><div class="meta" style="text-align:center">불러오는 중…</div></div>
-    ${iAmLoser && l.reward ? `<button class="btn ghost" id="rwBtn" style="margin:6px 0 0">💰 사례금 ${won(l.reward)} 보내기 (시뮬레이션)</button>` : ""}
-    <form class="composer" id="cmp"><input class="in" id="cmpIn" maxlength="500" placeholder="메시지" autocomplete="off"><button class="btn">전송</button></form></div>`);
+    ${iAmLoser && l.reward ? `<button class="btn ghost sm" id="rwBtn" style="margin-top:6px">${icon("gift", 18)}사례금 ${won(l.reward)} 보내기 (시뮬레이션)</button>` : ""}
+    <form class="composer" id="cmp"><input class="in" id="cmpIn" maxlength="500" placeholder="메시지" autocomplete="off"><button class="btn" aria-label="전송">${icon("send", 18)}</button></form></div>`);
   state.openChat = m.id;
   const msgs = await api.messages(m.id);
   const box = s.querySelector("#msgs"); box.innerHTML = msgs.length ? "" : `<div class="meta" style="text-align:center">매칭된 상대에게 먼저 인사해보세요. 만날 땐 사람이 많은 공개된 장소에서!</div>`;
@@ -477,7 +510,7 @@ async function openChat(m) {
   };
   s.querySelector("#rwBtn")?.addEventListener("click", async e => {
     if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "한 번 더 누르면 전달 처리돼요"; return; }
-    await api.send(m.id, `💰 사례금 ${won(l.reward)} 전달 완료 (시뮬레이션 — 실제 결제 아님)`, "reward");
+    await api.send(m.id, `사례금 ${won(l.reward)} 전달 완료 (시뮬레이션 — 실제 결제 아님)`, "reward");
     api.log("reward_sent", { match: m.id, amount: l.reward }); e.target.remove();
   });
 }
@@ -495,9 +528,9 @@ async function renderMe() {
   $("#nickInput").value = state.me.nick;
   const my = state.pings.filter(mine), mm = myMatches();
   $("#myStats").innerHTML = `<div><b>${my.length}</b><span>내 핑</span></div><div><b>${my.filter(p => p.type === "sight").length}</b><span>목격 제보</span></div><div><b>${mm.length}</b><span>AI 매칭</span></div>`;
-  $("#myList").innerHTML = my.length ? my.map(p => `<button class="row" data-p="${esc(p.id)}">${thumb(p)}<div class="grow"><span class="tag ${p.type}">${p.type === "lost" ? "분실" : "목격"}</span>${p.status === "resolved" ? '<span class="tag sight">해결</span>' : ""}<h4>${esc(p.title)}</h4><div class="meta">${ago(p.created_at)} · 매칭 ${matchesOf(p).length}</div></div></button>`).join("") : `<div class="meta">아직 올린 핑이 없어요.</div>`;
+  $("#myList").innerHTML = my.length ? my.map(p => `<button class="row" data-p="${esc(p.id)}">${thumb(p)}<div class="grow"><div class="tags">${typeTag(p.type)}${p.status === "resolved" ? '<span class="tag done">해결</span>' : ""}</div><h4>${esc(p.title)}</h4><div class="meta">${ago(p.created_at)} · 매칭 ${matchesOf(p).length}</div></div></button>`).join("") : `<div class="meta">아직 올린 핑이 없어요.</div>`;
   const r = await api.ranking();
-  $("#rankList").innerHTML = r.length ? r.slice(0, 10).map((x, i) => `<div class="row"${x.nickname === state.me.nick ? ' style="border-color:var(--brand)"' : ""}><b style="width:1.6em">${["🥇", "🥈", "🥉"][i] || i + 1}</b><div class="grow"><h4>${esc(x.nickname)}</h4></div><div class="meta">목격 ${x.sightings} · 전체 ${x.total}</div></div>`).join("") : `<div class="meta">첫 번째 파인더가 되어보세요!</div>`;
+  $("#rankList").innerHTML = r.length ? r.slice(0, 10).map((x, i) => `<div class="row"${x.nickname === state.me.nick ? ' style="border-color:var(--primary)"' : ""}><span class="rank${i < 3 ? " top" : ""}">${i + 1}</span><div class="grow"><h4 style="margin:0">${esc(x.nickname)}</h4></div><div class="meta">목격 ${x.sightings} · 전체 ${x.total}</div></div>`).join("") : `<div class="meta">첫 번째 파인더가 되어보세요!</div>`;
 }
 
 /* place search */
@@ -516,7 +549,7 @@ function closeSearch(cancelled) {
 }
 function spHint() {
   return `<div class="meta" style="padding:6px 2px">건물 이름, 가게, 주소로 검색할 수 있어요.</div>` +
-    (state.pos ? `<button class="place" data-i="here"><span class="ic">🎯</span><span style="flex:1;overflow:hidden"><b>현재 위치</b><small>${esc(state.placeLabel || "내 위치")}</small></span></button>` : "");
+    (state.pos ? `<button class="place" data-i="here"><span class="ic-wrap">${icon("locate-fixed", 18)}</span><span style="flex:1;overflow:hidden"><b>현재 위치</b><small>${esc(state.placeLabel || "내 위치")}</small></span></button>` : "");
 }
 const nearCount = pl => state.pings.filter(p => p.status === "open" && km(pl, p) <= .3).length;
 async function runSearch(q) {
@@ -529,15 +562,15 @@ async function runSearch(q) {
   spOpts.results = res;
   $("#spList").innerHTML = res.length ? res.map((pl, i) => {
     const n = nearCount(pl), d = state.pos ? km(state.pos, pl) : null;
-    return `<button class="place" data-i="${i}"><span class="ic">📍</span><span style="flex:1;overflow:hidden"><b>${esc(pl.name)}</b><small>${esc([pl.cat, pl.addr].filter(Boolean).join(" · "))}${d != null ? " · " + (d < 1 ? Math.round(d * 1000) + "m" : d.toFixed(1) + "km") : ""}</small></span>${n ? `<span class="near">핑 ${n}</span>` : ""}</button>`;
+    return `<button class="place" data-i="${i}"><span class="ic-wrap">${icon("map-pin", 18)}</span><span style="flex:1;overflow:hidden"><b>${esc(pl.name)}</b><small>${esc([pl.cat, pl.addr].filter(Boolean).join(" · "))}${d != null ? " · " + (d < 1 ? Math.round(d * 1000) + "m" : d.toFixed(1) + "km") : ""}</small></span>${n ? `<span class="near">핑 ${n}</span>` : ""}</button>`;
   }).join("") : `<div class="meta" style="padding:6px 2px">'${esc(q)}' 검색 결과가 없어요. 다른 이름으로 찾아보세요.</div>`;
 }
 function focusPlace(pl) {
   state.focus = pl; show("s-map");
   map.setView([pl.lat, pl.lng], 17);
-  focusMarker?.remove(); focusMarker = map.overlay(pl.lat, pl.lng, `<div class="spot">📍 ${esc(pl.name)}</div>`, { z: 6, clickable: false });
+  focusMarker?.remove(); focusMarker = map.overlay(pl.lat, pl.lng, `<div class="spot">${icon("map-pin", 14)}${esc(pl.name)}</div>`, { z: 6, clickable: false });
   const n = nearCount(pl);
-  $("#focusChip").textContent = `${pl.name} 주변 핑 ${n}개 · ✕`; $("#focusChip").classList.remove("hidden");
+  $("#focusChip").textContent = `${pl.name} 주변 핑 ${n}개  ✕`; $("#focusChip").classList.remove("hidden");
   renderCards();
 }
 let focusMarker = null;
@@ -558,9 +591,14 @@ function clearFocus() { state.focus = null; focusMarker?.remove(); focusMarker =
 function show(id) {
   document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.s === id));
+  setDial(false);
   if (id === "s-map") setTimeout(() => map?.relayout(), 50);
   if (id === "s-chat") $("#chatBadge").classList.add("hidden");
   renderAll();
+}
+function setDial(open) {
+  $("#s-map").classList.toggle("dial-open", open);
+  $("#dialBtn").setAttribute("aria-expanded", open); $("#dialBtn").setAttribute("aria-label", open ? "닫기" : "핑 올리기");
 }
 function renderAll() { renderMap(); renderFeed(); renderChatList(); updateBadges(); if ($("#s-me").classList.contains("on")) renderMe(); }
 const handlers = {
@@ -572,12 +610,12 @@ const handlers = {
   match({ new: n }) {
     if (!n?.id) return;
     const i = state.matches.findIndex(m => m.id === n.id); i >= 0 ? state.matches[i] = n : state.matches.unshift(n);
-    if (i < 0 && myMatch(n)) toast(`🔔 새 AI 매칭 ${n.score}% — 종 아이콘을 눌러보세요`, 4000);
+    if (i < 0 && myMatch(n)) showIsland(n);
     renderAll();
   },
   msg({ new: n }) {
     if (state.openChat === n.match_id) appendMsg(n);
-    else if (n.sender_id !== state.me.id) { $("#chatBadge").textContent = "•"; $("#chatBadge").classList.remove("hidden"); toast("💬 새 메시지: " + n.body.slice(0, 30)); }
+    else if (n.sender_id !== state.me.id) { $("#chatBadge").textContent = "•"; $("#chatBadge").classList.remove("hidden"); toast("새 메시지: " + n.body.slice(0, 30)); }
   },
 };
 
@@ -589,8 +627,10 @@ const handlers = {
   $("#searchBtn").onclick = () => openSearch({ onPick: focusPlace });
   $("#focusChip").onclick = clearFocus;
   $("#locateBtn").onclick = () => { clearFocus(); state.pos ? map.setView([state.pos.lat, state.pos.lng], 17) : toast("위치 권한을 허용해주세요"); };
-  $("#fabSight").onclick = () => openPost("sight");
-  $("#fabLost").onclick = () => openPost("lost");
+  $("#dialBtn").onclick = () => { const o = !$("#s-map").classList.contains("dial-open"); setDial(o); if (o) api.log("dial_open", {}); };
+  $("#dialScrim").onclick = () => setDial(false);
+  $("#fabSight").onclick = () => { setDial(false); api.log("dial_pick", { type: "sight" }); openPost("sight"); };
+  $("#fabLost").onclick = () => { setDial(false); api.log("dial_pick", { type: "lost" }); openPost("lost"); };
   $("#bellBtn").onclick = openBell;
   $("#cards").addEventListener("click", e => { const b = e.target.closest(".mini[data-id]"); if (!b) return; const p = byId(b.dataset.id); map.setView([p.lat, p.lng], 18); openDetail(p.id); });
   $("#feedList").addEventListener("click", e => { const b = e.target.closest(".row"); if (b) openDetail(b.dataset.p); });
