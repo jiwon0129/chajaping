@@ -1,0 +1,9 @@
+node_modules/
+test-results/
+playwright-report/
+eval/results/
+eval/photos/
+.env
+.env.*
+!.env.example
+supabase/
