@@ -36,11 +36,11 @@ const off = (dist_m, bearing = 0) => ({ lat: base.lat + (dist_m / 111_320) * Mat
 const iso = h => new Date(Date.now() + h * 36e5).toISOString();
 let mismatch = 0;
 {
-  const cats = ["지갑", "강아지", "고양이", "기타", "우산"], cols = ["갈색", "흰색", "기타", null];
+  const cats = ["지갑", "강아지", "고양이", "기타", "우산"], cols = ["갈색", "흰색", "기타", null, "베이지", "회색"];
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 2000; i++) {
-    const a = { type: "lost", category: cats[i % 5], color: cols[i % 4], ...base, happened_at: iso(-10) };
-    const b = { type: "sight", category: cats[Math.floor(rnd() * 5)], color: cols[Math.floor(rnd() * 4)], ...off(rnd() * 6000, rnd() * 6.28), happened_at: iso(-10 + (rnd() * 600 - 100)) };
+    const a = { type: "lost", category: cats[i % 5], color: cols[i % 4], ...base, happened_at: iso(-10), search_radius_m: [null, 300, 1000, 3000, 10000][i % 5] };
+    const b = { type: "sight", category: cats[Math.floor(rnd() * 5)], color: cols[Math.floor(rnd() * 6)], ...off(rnd() * 6000, rnd() * 6.28), happened_at: iso(-10 + (rnd() * 600 - 100)) };
     if (cRule(a, b) !== sRule(a, b)) mismatch++;
   }
 }
@@ -52,7 +52,7 @@ const toPing = (p, q) => {
   const t = q ? iso(-2 + h) : iso(-2);
   const loc = q ? off(p.dist_m ?? 0, (n % 8) * 0.785) : base;
   return { id: `p${++n}`, type: p.type, category: p.category, color: p.color ?? null, title: p.title ?? null, description: p.description ?? null,
-    ai_description: null, ai_tags: p.features ?? null, photo_url: p.photo ? `https://eval.local/${p.photo}` : null,
+    ai_description: null, ai_tags: p.features ?? null, search_radius_m: p.search_radius_m ?? null, photo_url: p.photo ? `https://eval.local/${p.photo}` : null,
     ...loc, happened_at: t, created_at: t, status: "open", owner_id: q ? "other" : "me", is_demo: false };
 };
 
@@ -61,7 +61,14 @@ let geminiCalls = 0, geminiErrors = 0, latency = 0;
 for (const file of caseFiles) {
   const set = JSON.parse(readFileSync(file, "utf8"));
   for (const c of set.match || []) {
-    const edge = await loadEdge({ mode, edgePath });
+    // mock 모드: 후보 제목으로 정답을 찾아, 같은 물건이면 90점·다르면 20점을 주는 '정확한 가상 AI'
+    const labelByTitle = Object.fromEntries(c.candidates.map(x => [x.title, x.label]));
+    const mock = body => {
+      const txt = body.contents[0].parts.map(p => p.text || "").join("\n");
+      const results = [...txt.matchAll(/\[후보 (\d+)\][^\n]*제목:([^/]*) \//g)].map(m => ({ index: +m[1], score: labelByTitle[m[2].trim()] === "same" ? 90 : 20, reason: "가상 AI" }));
+      return { results };
+    };
+    const edge = await loadEdge({ mode, edgePath, mock });
     const q = toPing(c.query);
     const cands = c.candidates.map(x => ({ ...toPing(x, q), _label: x.label }));
     edge.state.db.pings = [q, ...cands];

@@ -1,0 +1,41 @@
+{
+  "about": "찾는 범위 개편 검증용(가상 데이터). '대충 이 근처'에서 잃어버린 상황, AI가 종류·색을 조금 다르게 붙이는 상황을 넣었다.",
+  "match": [
+    { "id": "wallet-campus-1.5km", "note": "동네(1km) 범위, 1.5km 떨어진 곳에서 같은 지갑 목격",
+      "query": { "type": "lost", "category": "지갑", "color": "갈색", "title": "갈색 반지갑", "search_radius_m": 1000 },
+      "candidates": [
+        { "label": "same", "type": "sight", "category": "지갑", "color": "갈색", "title": "도서관 앞 갈색 지갑", "dist_m": 1500, "hours_after": 5 },
+        { "label": "diff", "type": "sight", "category": "지갑", "color": "검정", "title": "검정 장지갑", "dist_m": 400, "hours_after": 3 }
+      ] },
+    { "id": "earphone-wide-2.6km", "note": "넓게(3km) 범위, 2.6km 떨어진 곳",
+      "query": { "type": "lost", "category": "이어폰", "color": "흰색", "title": "에어팟 케이스", "search_radius_m": 3000 },
+      "candidates": [
+        { "label": "same", "type": "sight", "category": "이어폰", "color": "흰색", "title": "스티커 붙은 에어팟", "dist_m": 2600, "hours_after": 6 },
+        { "label": "diff", "type": "sight", "category": "이어폰", "color": "검정", "title": "검정 무선 이어폰", "dist_m": 900, "hours_after": 2 }
+      ] },
+    { "id": "pouch-label-mismatch", "note": "AI가 한쪽은 '기타', 한쪽은 '가방'으로 붙이고 색도 베이지/갈색으로 엇갈림, 1.3km",
+      "query": { "type": "lost", "category": "기타", "color": "베이지", "title": "베이지 파우치", "search_radius_m": 1000 },
+      "candidates": [
+        { "label": "same", "type": "sight", "category": "가방", "color": "갈색", "title": "벤치 위 갈색 파우치", "dist_m": 1300, "hours_after": 4 },
+        { "label": "diff", "type": "sight", "category": "가방", "color": "검정", "title": "검정 백팩", "dist_m": 300, "hours_after": 2 }
+      ] },
+    { "id": "dog-unknown-6km", "note": "반려동물, '잘 모르겠어요' 범위, 6km 떨어진 곳",
+      "query": { "type": "lost", "category": "강아지", "color": "흰색", "title": "흰 말티즈", "search_radius_m": 10000 },
+      "candidates": [
+        { "label": "same", "type": "sight", "category": "강아지", "color": "흰색", "title": "노란 옷 입은 흰 강아지", "dist_m": 6000, "hours_after": 20 },
+        { "label": "diff", "type": "sight", "category": "고양이", "color": "흰색", "title": "흰 고양이", "dist_m": 500, "hours_after": 3 }
+      ] },
+    { "id": "umbrella-near-300m", "note": "이 근처(300m), 600m 떨어진 다른 우산(범위 밖) + 200m 같은 우산",
+      "query": { "type": "lost", "category": "우산", "color": "남색", "title": "남색 장우산", "search_radius_m": 300 },
+      "candidates": [
+        { "label": "same", "type": "sight", "category": "우산", "color": "남색", "title": "나무 손잡이 남색 우산", "dist_m": 200, "hours_after": 3 },
+        { "label": "diff", "type": "sight", "category": "우산", "color": "남색", "title": "편의점 비닐우산", "dist_m": 600, "hours_after": 2 }
+      ] },
+    { "id": "keys-lost-and-found-4km", "note": "범위(1km) 밖 4km 분실물센터에 맡겨진 같은 열쇠 — '범위 밖이지만 아주 비슷' 후보",
+      "query": { "type": "lost", "category": "열쇠", "color": "은색", "title": "곰돌이 키링 열쇠", "search_radius_m": 1000 },
+      "candidates": [
+        { "label": "same", "type": "sight", "category": "열쇠", "color": "은색", "title": "분실물센터 곰돌이 열쇠", "dist_m": 4000, "hours_after": 26 },
+        { "label": "diff", "type": "sight", "category": "열쇠", "color": "금색", "title": "금색 자물쇠 열쇠", "dist_m": 700, "hours_after": 5 }
+      ] }
+  ]
+}

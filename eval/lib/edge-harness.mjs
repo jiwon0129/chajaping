@@ -39,7 +39,7 @@ function fakeSupabase(db, log) {
  * @param {"rules"|"gemini"} o.mode
  * @param {string} [o.edgePath] 평가할 Edge Function 파일 (프롬프트 실험용 사본도 가능)
  */
-export async function loadEdge({ mode, edgePath = join(repoDir, "supabase/functions/ai/index.ts") }) {
+export async function loadEdge({ mode, edgePath = join(repoDir, "supabase/functions/ai/index.ts"), mock = null }) {
   const ts = readFileSync(edgePath, "utf8");
   const importLine = /import\s*\{\s*createClient\s*\}\s*from\s*["']npm:@supabase\/supabase-js@2["'];?/;
   if (!importLine.test(ts)) throw new Error("Edge Function의 supabase import 형식이 바뀌어 하네스를 고쳐야 해요");
@@ -48,7 +48,7 @@ export async function loadEdge({ mode, edgePath = join(repoDir, "supabase/functi
   const state = { db: {}, log: { upserts: [], gemini: [], errors: [] } };
   let handler = null;
   globalThis.__evalSupabase = { createClient: () => fakeSupabase(state.db, state.log) };
-  const env = { SUPABASE_URL: "https://eval.local", SUPABASE_SERVICE_ROLE_KEY: "eval-fake-key", GEMINI_MODEL: process.env.GEMINI_MODEL || "", GEMINI_API_KEY: mode === "gemini" ? (process.env.GEMINI_API_KEY || "") : "eval-disabled" };
+  const env = { SUPABASE_URL: "https://eval.local", SUPABASE_SERVICE_ROLE_KEY: "eval-fake-key", GEMINI_MODEL: process.env.GEMINI_MODEL || "", GEMINI_API_KEY: mode === "gemini" ? (process.env.GEMINI_API_KEY || "") : mode === "mock" ? "eval-mock" : "eval-disabled" };
   globalThis.Deno = { env: { get: k => env[k] || undefined }, serve: h => { handler = h; } };
 
   const realFetch = globalThis.__realFetch || (globalThis.__realFetch = globalThis.fetch);
@@ -63,6 +63,11 @@ export async function loadEdge({ mode, edgePath = join(repoDir, "supabase/functi
       } catch { return new Response("missing", { status: 404 }); }
     }
     if (u.includes("generativelanguage.googleapis.com")) {
+      if (mode === "mock" && mock) { // 가상 AI: 사진을 정확히 판단한다고 가정 (구조 비교용)
+        const text = JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(mock(JSON.parse(init.body))) }] } }] });
+        state.log.gemini.push({ status: 200, ms: 0, text });
+        return new Response(text, { status: 200 });
+      }
       if (mode !== "gemini") return new Response("Gemini disabled in rules mode", { status: 503 });
       const t0 = Date.now();
       const res = await realFetch(url, init);

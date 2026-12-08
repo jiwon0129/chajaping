@@ -66,7 +66,7 @@ for (const f of ["app.js", "map.js", "icons.js", "config.js"]) {
 }
 
 // 6) 서버 코드 백업 — 로컬에만 두고 공개 저장소에는 올리지 않는다
-const leaked = files.filter(f => f.startsWith("supabase/"));
+const leaked = files.filter(f => f.startsWith("supabase/") || /^eval\/experiments\/.*\.ts$/.test(f)); // 프롬프트가 든 서버 코드·실험본
 leaked.length ? fail("supabase/ 비공개 유지", "공개 저장소에 올라갈 예정: " + leaked.join(", ") + " (.gitignore 확인)") : ok("supabase/ 비공개 유지", "깃 대상 아님");
 for (const f of ["supabase/functions/ai/index.ts", "supabase/schema.sql"])
   existsSync(join(root, f)) ? ok(`로컬 백업 ${f}`) : warn(`로컬 백업 ${f}`, "이 컴퓨터에 없음 — 서버 규칙 비교·매칭 평가는 건너뜀");

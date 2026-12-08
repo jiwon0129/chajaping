@@ -255,3 +255,11 @@ textarea.in{min-height:84px;resize:vertical}
 /* 알림 안 되돌리기 버튼 */
 .toast.has-act{display:flex;align-items:center;gap:14px}
 .toast button{white-space:nowrap;flex:none;border:0;background:none;color:var(--primary-strong);font:inherit;font-weight:700;padding:4px 2px;cursor:pointer;min-height:32px}
+
+/* 매칭 카드: 찾는 범위 밖 표시 */
+.out-range{display:flex;align-items:center;gap:6px;margin-top:8px;padding:6px 10px;border-radius:var(--r-tag);background:var(--secondary-soft);color:var(--secondary-ink);font-size:13px;font-weight:600}
+
+/* 찾는 범위 미리보기 지도 */
+.range-map{height:180px;margin-top:10px;border-radius:var(--r-input);overflow:hidden;border:1px solid var(--border);background:var(--map-bg);position:relative;z-index:0}
+.range-cap{margin-top:6px;font-size:13px;font-weight:600;color:var(--primary-ink)}
+.rng-dot{width:16px;height:16px;border-radius:50%;background:var(--primary);border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25)}

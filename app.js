@@ -6,6 +6,18 @@ const CENTER = C.DEFAULT_CENTER || [37.46, 126.952];
 const CATS = [["지갑","wallet"],["휴대폰","smartphone"],["이어폰","headphones"],["가방","backpack"],["열쇠","key-round"],["카드/신분증","id-card"],["우산","umbrella"],["의류","shirt"],["전자기기","laptop"],["강아지","dog"],["고양이","cat"],["기타","package"]];
 const COLORS = [["검정","#222"],["흰색","#fff"],["회색","#999"],["갈색","#8B5A2B"],["베이지","#E3D3B0"],["빨강","#D33"],["주황","#F08A24"],["노랑","#F2C531"],["초록","#3A9A4A"],["파랑","#2F6FE0"],["남색","#23306B"],["보라","#7A4BC2"],["분홍","#F08DB2"],["은색","#C8CCD0"],["금색","#C9A23A"],["기타","linear-gradient(45deg,#f66,#6cf)"]];
 const PETS = ["강아지","고양이"];
+const RANGES = [[300, "이 근처 · 300m"], [1000, "동네 · 1km"], [3000, "넓게 · 3km"], [10000, "잘 모르겠어요"]];
+const rangeLabel = m => (RANGES.find(([x]) => x === +m) || [0, `${(+m / 1000).toFixed(1)}km`])[1];
+const rangeM = p => Number(p.search_radius_m) || (PETS.includes(p.category) ? 1000 : 500); // 범위를 안 고른 예전 핑은 기본값
+const walkLabel = m => m >= 10000 ? "반경 10km · 넓은 지역 전체" : `반경 ${m >= 1000 ? m / 1000 + "km" : m + "m"} · 걸어서 약 ${Math.max(5, Math.round(m / 67 / 5) * 5)}분 거리`;
+// 작은 지도에 찾는 범위를 원으로 보여준다 (등록 화면·상세 화면)
+async function rangePreview(box, center, m) {
+  if (!box) return null;
+  const mm = await MapKit.create(box, center, 15, { static: true }), g = mm.group();
+  const draw = r => { g.clear(); g.circle(center, r, "#FFAA42"); g.overlay(center[0], center[1], `<div class="rng-dot"></div>`, { anchor: "center", clickable: false }); mm.fitCircle(center, r); };
+  draw(m); setTimeout(() => { mm.relayout(); draw(m); }, 350); // 시트가 열리는 동안 크기가 바뀌어서 한 번 더 맞춤
+  return { set: r => { m = r; draw(r); } };
+}
 const catIcon = c => (CATS.find(x => x[0] === c) || CATS[11])[1];
 const emoji = (c, size = 24) => icon(catIcon(c), size); // 이름은 그대로 두고 Lucide 아이콘을 돌려줌
 const typeIcon = (t, size = 18, sw = 2.1) => icon(t === "lost" ? "search" : "camera", size, sw);
@@ -52,17 +64,32 @@ function toast(msg, ms = 2600, action) {
 const byId = id => state.pings.find(p => p.id === id);
 const mine = p => p && p.owner_id === state.me.id;
 const myMatch = m => mine(byId(m.lost_id)) || mine(byId(m.sight_id));
-function ruleScore(a, b) { // 서버와 같은 규칙 (데모 모드용)
+// 찾는 범위(분실핑): 정확한 위치를 몰라도 "이 근처 어딘가"로 받는다. 범위 안이면 거리 점수 만점, 밖이면 서서히 깎는다.
+// 서버(supabase/functions/ai/index.ts)와 같은 규칙 — 하나를 바꾸면 다른 하나도 바꿀 것 (tests/unit/rules.spec.js가 확인)
+const SIMILAR_COLORS = [["흰색","베이지"],["흰색","회색"],["흰색","은색"],["회색","은색"],["검정","남색"],["검정","회색"],["갈색","베이지"],["갈색","주황"],["노랑","금색"],["노랑","주황"],["빨강","분홍"],["빨강","주황"],["파랑","남색"],["보라","분홍"],["보라","남색"],["금색","베이지"]];
+function rangeOf(a, b) {
+  const lost = a.type === "lost" ? a : b, sight = a.type === "lost" ? b : a;
+  const pet = PETS.includes(lost.category);
+  const R = (Number(lost.search_radius_m) || (pet ? 1000 : 500)) / 1000; // km. 범위를 안 고른 예전 핑: 물건 500m, 반려동물 1km
+  const F = Math.max(pet ? 4 : 1.5, R); // 범위 밖에서 점수가 0이 될 때까지의 거리
+  const d = km(lost, sight);
+  return { d, R, inside: d <= R, pts: d <= R ? 25 : Math.max(0, Math.round(25 * (1 - (d - R) / F))), tooFar: d > Math.max(30, R * 3) };
+}
+function ruleScore(a, b) {
   let s = 0;
   if (a.category === b.category) s += 40;
   else if (a.category === "기타" || b.category === "기타") s += 15;
   else if (PETS.includes(a.category) !== PETS.includes(b.category)) return 0;
-  if (a.color && a.color === b.color) s += 20; else if (!a.color || !b.color || a.color === "기타" || b.color === "기타") s += 8;
-  const d = km(a, b), max = PETS.includes(a.category) ? 5 : 2; if (d > max) return 0;
-  s += Math.round(25 * (1 - d / max));
+  if (a.color && b.color && a.color === b.color) s += 20;
+  else if (!a.color || !b.color || a.color === "기타" || b.color === "기타") s += 8;
+  else if (SIMILAR_COLORS.some(([x, y]) => (x === a.color && y === b.color) || (x === b.color && y === a.color))) s += 10;
+  const r = rangeOf(a, b);
+  if (r.tooFar) return 0; // 너무 먼 곳(30km 또는 범위의 3배 초과)은 비교하지 않음
+  s += r.pts;
   const lost = a.type === "lost" ? a : b, sight = a.type === "lost" ? b : a;
   const h = (new Date(sight.happened_at || sight.created_at) - new Date(lost.happened_at || lost.created_at)) / 36e5;
-  if (h < -48) return 0; s += h <= 72 ? 15 : h <= 336 ? 8 : 0;
+  if (h < -48) return 0; // 잃어버리기 이틀도 더 전에 목격된 건 제외
+  s += h <= 72 ? 15 : h <= 336 ? 8 : 0;
   return s;
 }
 
@@ -142,7 +169,7 @@ function demoApi() {
     async analyze() { await new Promise(r => setTimeout(r, 700)); return { category: "기타", color: "기타", title: "", features: [], description: "", privacy_warning: "", demo: true }; },
     async match(id) {
       const p = db.pings.find(x => x.id === id);
-      const rows = db.pings.filter(o => o.type !== p.type && o.status === "open").map(o => ({ o, s: ruleScore(p, o) })).filter(x => x.s >= 55)
+      const rows = db.pings.filter(o => o.type !== p.type && o.status === "open").map(o => ({ o, s: ruleScore(p, o) })).filter(x => x.s >= 55 && rangeOf(p, x.o).inside)
         .map(x => ({ id: crypto.randomUUID(), created_at: new Date().toISOString(), lost_id: p.type === "lost" ? p.id : x.o.id, sight_id: p.type === "lost" ? x.o.id : p.id, score: x.s, rule_score: x.s, reason: "데모 모드: 카테고리·색·거리·시간 규칙 점수만 반영", verdict: null }));
       db.matches.push(...rows); save(); return { matches: rows, checked: db.pings.length };
     },
@@ -156,10 +183,10 @@ function demoApi() {
 const api = LIVE ? liveApi() : demoApi();
 
 /* ---------------- map ---------------- */
-let map, layer, meMarker, routeLayer, cardPan = false;
+let map, layer, rangeLayer, meMarker, routeLayer, cardPan = false;
 async function initMap() {
   map = await MapKit.create("map", CENTER, 16);
-  layer = map.group();
+  layer = map.group(); rangeLayer = map.group();
   document.body.dataset.map = map.engine;
   map.onMoveEnd(() => { if (cardPan) { cardPan = false; return; } if (!state.pos) renderCards(); });
 }
@@ -197,6 +224,7 @@ function renderCards() {
       <h4>${esc(p.title || p.category)}</h4><div class="meta">${esc(p.place_label ? p.place_label + " · " : "")}${dist(p)} · ${ago(p.created_at)}</div></div></button>`).join("")
     : `<div class="mini" style="justify-content:center"><span class="meta">조건에 맞는 핑이 없어요</span></div>`;
   state.cardFocus = list[0]?.p.id || null; // 첫 카드는 이미 기준 위치 근처라 지도를 옮기지 않는다
+  rangeLayer?.clear();
   document.querySelectorAll(".pin.sel[data-pin]").forEach(x => x.classList.remove("sel"));
 }
 // 아래 카드를 옆으로 넘기면, 가운데에 온 카드의 핑 위치로 지도를 옮기고 그 핀을 강조한다.
@@ -209,6 +237,7 @@ function focusCenterCard() {
   state.cardFocus = p.id;
   document.querySelectorAll(".pin.sel[data-pin]").forEach(x => x.classList.remove("sel"));
   document.querySelector(`.pin[data-pin="${CSS.escape(p.id)}"]`)?.classList.add("sel");
+  rangeLayer.clear(); if (p.type === "lost") rangeLayer.circle([p.lat, p.lng], rangeM(p), "#FFAA42");
   cardPan = true; map.panTo([p.lat, p.lng]); setTimeout(() => { cardPan = false; }, 1500); // 지도가 안 움직여 이벤트가 없을 때 대비
   api.log("card_swipe", { type: p.type });
 }
@@ -275,6 +304,7 @@ function openPost(type) {
 function renderPost() {
   const d = draft, lost = d.type === "lost";
   const aiC = d.ai && !d.ai.demo && !d.ai.error ? d.ai : null;
+  if (lost && !d.radius) d.radius = 1000;
   const s = sheet(`<h3>${lost ? "분실핑 등록" : "목격핑 올리기"} ${typeTag(d.type)}</h3>
     <div class="${d.analyzing ? "analyzing" : ""}"><button class="photo-drop" id="pDrop" type="button" style="width:100%">${d.photoUrl ? `<img src="${esc(d.photoUrl)}" alt="">` : `<div>${icon("image-plus", 28, 1.8)}<b>${lost ? "잃어버린 물건 사진 (있으면 매칭 정확도↑)" : "사진 찍기 / 고르기 (필수)"}</b><small>AI가 종류·색·특징을 자동으로 채워요</small></div>`}</button></div>
     <div id="aiBox">${aiBoxHtml()}</div>
@@ -284,12 +314,20 @@ function renderPost() {
     <label class="f">메모 <small>선택 · 직접 입력 · 비우면 AI 설명이 들어가요</small></label><textarea class="in" id="pDesc" maxlength="400" placeholder="${lost ? "특징, 잃어버린 상황 등" : "어디서 어떤 상태로 봤는지"}">${esc(d.description)}</textarea>
     <label class="f">${lost ? "어디서 잃어버렸나요?" : "어디서 봤나요?"} <small>직접 입력</small></label><div class="in" style="display:flex;align-items:center;gap:8px;overflow:hidden;white-space:nowrap">${icon("map-pin", 18)}<span style="overflow:hidden;text-overflow:ellipsis">${esc(d.place || "현재 위치")}</span></div>
     <div class="btns" style="margin-top:8px"><button class="btn ghost sm" id="pSearch">${icon("search", 16)}장소 검색</button><button class="btn ghost sm" id="pPick">${icon("map", 16)}지도에서 고르기</button></div>
+    ${lost ? `<label class="f">찾는 범위 <small>정확한 곳을 몰라도 괜찮아요</small></label><div class="chips" id="pr">${RANGES.map(([m, l]) => `<button class="chip${+d.radius === m ? " on" : ""}" data-v="${m}">${l}</button>`).join("")}</div>
+    <div class="range-map" id="pRangeMap" aria-label="찾는 범위 지도"></div><div class="range-cap" id="prWalk">${walkLabel(+d.radius)}</div>
+    <div class="meta" style="margin-top:6px">이 범위 안의 목격핑과 먼저 비교해요. 범위 밖이어도 사진이 아주 비슷하면 따로 알려드려요.</div>` : ""}
     ${lost ? `<label class="f">잃어버린 시각 <small>직접 입력</small></label><input class="in" type="datetime-local" id="pWhen" value="${esc(d.whenLocal)}">
     <label class="f">사례금 <small>선택</small></label><input class="in" id="pReward" inputmode="numeric" placeholder="예: 30000" value="${esc(d.reward)}">` : ""}
     <button class="btn ${lost ? "lost" : "sight"}" id="pSubmit">${lost ? `${icon("search", 20)}분실핑 등록하기` : `${icon("camera", 22)}목격핑 등록하기`}</button>`, () => {});
   s.querySelector("#pDrop").onclick = () => { $("#fileInput").value = ""; $("#fileInput").click(); };
   const single = (box, key) => s.querySelector(box).addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; s.querySelectorAll(box + " .chip").forEach(x => x.classList.remove("on")); b.classList.add("on"); d[key] = b.dataset.v; });
   single("#pc", "category"); single("#po", "color");
+  if (lost) {
+    single("#pr", "radius");
+    const prev = rangePreview(s.querySelector("#pRangeMap"), [d.lat, d.lng], +d.radius);
+    s.querySelector("#pr").addEventListener("click", async e => { if (!e.target.closest(".chip")) return; s.querySelector("#prWalk").textContent = walkLabel(+d.radius); (await prev)?.set(+d.radius); });
+  }
   const sync = () => { d.title = s.querySelector("#pTitle").value; d.description = s.querySelector("#pDesc").value; if (lost) { d.whenLocal = s.querySelector("#pWhen").value; d.reward = s.querySelector("#pReward").value.replace(/\D/g, ""); } };
   s.addEventListener("input", sync);
   s.querySelector("#pPick").onclick = () => { sync(); closeSheet(); startPicker(d); };
@@ -374,6 +412,7 @@ async function submitPost(btn) {
       lat: d.lat, lng: d.lng, place_label: d.place || null, nickname: state.me.nick,
       happened_at: lost && d.whenLocal ? new Date(d.whenLocal).toISOString() : new Date().toISOString(),
       reward: lost ? Math.min(1e6, +d.reward || 0) : 0,
+      ...(lost ? { search_radius_m: +d.radius || 1000 } : {}),
     };
     const p = await api.create(row);
     api.log("ping_created", { type: d.type, has_photo: !!photo_url, ai_used: !!ai,
@@ -409,7 +448,8 @@ function openDetail(id) {
     <div class="tags" style="margin-top:12px">${typeTag(p.type)}${p.reward ? `<span class="tag gold">사례금 ${won(p.reward)}</span>` : ""}${p.is_demo ? '<span class="tag demo">예시 데이터</span>' : ""}${p.status === "resolved" ? '<span class="tag done">해결됨</span>' : ""}</div>
     <h3 style="margin-top:6px">${esc(p.title || p.category)}</h3>
     <dl class="kv"><dt>종류</dt><dd style="display:flex;align-items:center;gap:6px">${emoji(p.category, 18)}${esc(p.category)}</dd><dt>색상</dt><dd>${esc(p.color || "-")}</dd>
-      <dt>위치</dt><dd>${esc(p.place_label || "-")} · ${dist(p)}</dd><dt>${p.type === "lost" ? "잃어버린 때" : "목격한 때"}</dt><dd>${ago(p.happened_at || p.created_at)}</dd><dt>올린 사람</dt><dd>${esc(p.nickname)}</dd></dl>
+      <dt>위치</dt><dd>${esc(p.place_label || "-")} · ${dist(p)}</dd>${p.type === "lost" ? `<dt>찾는 범위</dt><dd>${p.search_radius_m ? esc(rangeLabel(p.search_radius_m)) : "기본 범위"}</dd>` : ""}<dt>${p.type === "lost" ? "잃어버린 때" : "목격한 때"}</dt><dd>${ago(p.happened_at || p.created_at)}</dd><dt>올린 사람</dt><dd>${esc(p.nickname)}</dd></dl>
+    ${p.type === "lost" ? `<div class="range-map" id="dRangeMap" aria-label="찾는 범위 지도"></div><div class="range-cap">${walkLabel(rangeM(p))}</div>` : ""}
     ${p.description ? `<p>${esc(p.description)}</p>` : ""}
     ${p.ai_description ? `<div class="ai-box"><div class="hd">${icon("sparkles", 16)}AI 사진 분석</div>${esc(p.ai_description)}${(p.ai_tags || []).length ? `<br><small>특징: ${esc(p.ai_tags.join(", "))}</small>` : ""}</div>` : ""}
     ${p.type === "lost" && PETS.includes(p.category) ? `<button class="btn ghost" id="dRoute">${icon("paw-print", 18)}목격 기록으로 이동 경로 보기</button>` : ""}
@@ -423,6 +463,7 @@ function openDetail(id) {
   s.querySelector("#dRoute")?.addEventListener("click", () => { closeSheet(); showRoute(p); });
   s.querySelector("#dHelp")?.addEventListener("click", () => { const t = p.type === "lost" ? "sight" : "lost"; draft = newDraft(t); draft.category = p.category; draft.color = p.color || ""; openPost(t); });
   s.querySelector("#dDone")?.addEventListener("click", () => (p.type === "lost" ? askHowFound(p) : resolvePing(p, null)));
+  if (p.type === "lost") rangePreview(s.querySelector("#dRangeMap"), [p.lat, p.lng], rangeM(p));
   s.querySelector("#dReopen")?.addEventListener("click", () => reopenPing(p));
   s.querySelector("#dDel")?.addEventListener("click", async e => {
     if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "한 번 더 누르면 삭제"; return; }
@@ -472,6 +513,7 @@ function matchRow(m, base) {
     <button class="top-row" data-act="open" data-p="${esc(o.id)}">${thumb(o, 56)}<div class="grow">${typeTag(o.type)}<h4>${esc(o.title || o.category)}</h4><div class="meta">${dist(o)} · ${ago(o.created_at)} · ${esc(o.nickname)}</div></div>
       <div class="sim"><small>AI 유사도</small><b>${sc}<span>/100</span></b></div></button>
     <div class="bar"><i style="width:${sc}%"></i></div>
+    ${rangeOf(base, o).inside ? "" : `<div class="out-range">${icon("map-pin", 14)}찾는 범위 밖(${rangeOf(base, o).d < 1 ? Math.round(rangeOf(base, o).d * 1000) + "m" : rangeOf(base, o).d.toFixed(1) + "km"})이지만 사진이 아주 비슷해요</div>`}
     ${m.reason ? `<div class="why"><b>왜 비슷한가요?</b>${esc(m.reason)}</div>` : ""}
     <div class="note">같은 물건일 확률이 아니라, 사진·위치·시간이 얼마나 비슷한지 나타낸 점수예요.</div>
     ${canAct && m.verdict !== "wrong" ? `<button class="btn" style="margin:0" data-act="chat" data-m="${esc(m.id)}">${icon("message-circle", 20)}채팅으로 확인하기</button>` : ""}

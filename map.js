@@ -13,13 +13,16 @@
       setTimeout(() => rej(new Error("kakao sdk timeout")), 8000);
     });
   }
+  // 원(중심, 반지름 m)을 감싸는 네 점 — 지도를 원에 맞출 때 사용
+  const circlePts = ([lat, lng], m) => { const dLat = m / 111320, dLng = m / (111320 * Math.cos(lat * Math.PI / 180)); return [[lat + dLat, lng], [lat - dLat, lng], [lat, lng + dLng], [lat, lng - dLng]]; };
   const el = html => { const d = document.createElement("div"); d.innerHTML = html; return d.firstElementChild || d; };
 
   /* ---------- Kakao ---------- */
-  function kakaoKit(container, center, zoom) {
+  function kakaoKit(container, center, zoom, opts = {}) {
     const K = kakao.maps, LL = (a, b) => new K.LatLng(a, b);
     const lv = z => Math.min(14, Math.max(1, 20 - z)); // Leaflet 줌 → 카카오 레벨 (17 ≈ 3)
-    const map = new K.Map(container, { center: LL(center[0], center[1]), level: lv(zoom) });
+    const fixed = !!opts.static; // 작은 미리보기 지도: 손가락으로 움직이지 않게(화면 스크롤 방해 방지)
+    const map = new K.Map(container, { center: LL(center[0], center[1]), level: lv(zoom), draggable: !fixed, scrollwheel: !fixed, disableDoubleClickZoom: fixed });
     const geocoder = new K.services.Geocoder();
     function overlay(lat, lng, html, { onClick, anchor = "bottom", z = 3, clickable = true } = {}) {
       const node = el(html);
@@ -54,6 +57,7 @@
         }, near ? { location: LL(near.lat, near.lng), size: 15 } : { size: 15 });
       }),
       fit(pts) { const b = new K.LatLngBounds(); pts.forEach(p => b.extend(LL(p[0], p[1]))); map.setBounds(b, 60, 40, 140, 40); },
+      fitCircle(c, m, pad = 14) { const b = new K.LatLngBounds(); circlePts(c, m).forEach(p => b.extend(LL(p[0], p[1]))); map.setBounds(b, pad, pad, pad, pad); },
       reverse: ({ lat, lng }) => new Promise(res => {
         geocoder.coord2Address(lng, lat, (r, st) => {
           if (st !== K.services.Status.OK || !r[0]) return res("");
@@ -67,8 +71,9 @@
   }
 
   /* ---------- Leaflet (fallback) ---------- */
-  function leafletKit(container, center, zoom) {
-    const map = L.map(container, { zoomControl: false }).setView(center, zoom);
+  function leafletKit(container, center, zoom, opts = {}) {
+    const still = opts.static ? { dragging: false, scrollWheelZoom: false, touchZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false } : {};
+    const map = L.map(container, { zoomControl: false, ...still }).setView(center, zoom);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(map);
@@ -100,6 +105,7 @@
         };
       },
       fit: pts => map.fitBounds(L.latLngBounds(pts).pad(.4)),
+      fitCircle: (c, m, pad = 14) => map.fitBounds(L.latLngBounds(circlePts(c, m)), { padding: [pad, pad] }),
       search: async (q, near) => {
         try {
           const vb = near ? `&viewbox=${near.lng - .05},${near.lat + .04},${near.lng + .05},${near.lat - .04}` : "";
@@ -118,13 +124,17 @@
   }
 
   window.MapKit = {
-    async create(id, center, zoom) {
-      const box = document.getElementById(id);
-      if (C.KAKAO_JS_KEY) {
-        try { await loadKakao(C.KAKAO_JS_KEY); return kakaoKit(box, center, zoom); }
-        catch (e) { console.warn("카카오맵을 불러오지 못해 OpenStreetMap으로 대신 표시합니다:", e.message); }
+    engine: null,
+    async create(id, center, zoom, opts) {
+      const box = typeof id === "string" ? document.getElementById(id) : id;
+      if (C.KAKAO_JS_KEY && this.engine !== "leaflet") {
+        try {
+          if (!(window.kakao && kakao.maps && kakao.maps.Map)) await loadKakao(C.KAKAO_JS_KEY); // 두 번째 지도부터는 다시 불러오지 않음
+          this.engine = "kakao"; return kakaoKit(box, center, zoom, opts);
+        } catch (e) { console.warn("카카오맵을 불러오지 못해 OpenStreetMap으로 대신 표시합니다:", e.message); }
       }
-      return leafletKit(box, center, zoom);
+      this.engine = "leaflet";
+      return leafletKit(box, center, zoom, opts);
     },
   };
 })();

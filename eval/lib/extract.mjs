@@ -2,9 +2,9 @@
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 
-function block(src, startRe) {
+function block(src, startRe, required = true) {
   const m = startRe.exec(src);
-  if (!m) throw new Error(`함수를 찾지 못함: ${startRe}`);
+  if (!m) { if (required) throw new Error(`함수를 찾지 못함: ${startRe}`); return ""; }
   let i = src.indexOf("{", m.index), depth = 0;
   for (let j = i; j < src.length; j++) {
     if (src[j] === "{") depth++;
@@ -12,17 +12,15 @@ function block(src, startRe) {
   }
   throw new Error("중괄호 짝이 맞지 않음");
 }
+const line = (src, re) => (src.match(re) || [""])[0];
 
-export function clientRuleScore(appJsPath) {
-  const src = readFileSync(appJsPath, "utf8");
-  const pets = (src.match(/const PETS = (\[[^\]]*\]);/) || [])[1];
-  if (!pets) throw new Error("app.js에서 PETS를 찾지 못함");
-  const code = `const PETS = ${pets};\n${block(src, /function km\(/g)}\n${block(src, /function ruleScore\(/g)}\nreturn ruleScore;`;
+function build(src) {
+  const pets = line(src, /const PETS = \[[^\]]*\];/);
+  const similar = line(src, /const SIMILAR_COLORS = \[.*\];/);
+  const code = `${pets || 'const PETS = ["강아지","고양이"];'}\n${similar}\n${block(src, /function km\(/g)}\n${block(src, /function rangeOf\(/g, false)}\n${block(src, /function ruleScore\(/g)}\nreturn { ruleScore, rangeOf: typeof rangeOf === "function" ? rangeOf : null };`;
   return new Function(code)();
 }
-
-export function serverRuleScore(indexTsPath) {
-  const src = stripTypeScriptTypes(readFileSync(indexTsPath, "utf8"));
-  const code = `${block(src, /function km\(/g)}\n${block(src, /function ruleScore\(/g)}\nreturn ruleScore;`;
-  return new Function(code)();
-}
+export const clientRules = (appJsPath) => build(readFileSync(appJsPath, "utf8"));
+export const serverRules = (indexTsPath) => build(stripTypeScriptTypes(readFileSync(indexTsPath, "utf8")));
+export const clientRuleScore = (p) => clientRules(p).ruleScore;
+export const serverRuleScore = (p) => serverRules(p).ruleScore;

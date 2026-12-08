@@ -155,3 +155,51 @@ test("아래 카드를 넘기면 그 핑이 강조되고 지도가 그쪽으로 
   await page.waitForTimeout(800);
   expect(await cards.nth(1).getAttribute("data-id")).toBe(secondId);
 });
+
+test("분실핑 등록 화면에 '찾는 범위'가 있고 기본은 동네(1km), 상세에 표시된다", async ({ page }) => {
+  await openDemo(page);
+  await page.click("#dialBtn"); await page.click("#fabLost");
+  await expect(page.locator("#pr .chip.on")).toContainText("동네");
+  await page.setInputFiles("#fileInput", "tests/fixtures/wallet.jpg");
+  await expect(page.locator("#sheetRoot")).toContainText("실제 AI 분석은 꺼져 있어요", { timeout: 10_000 });
+  await page.locator('#pc .chip[data-v="열쇠"]').click(); await page.locator('#po .chip[data-v="은색"]').click();
+  await page.locator('#pr .chip[data-v="3000"]').click();
+  await page.fill("#pTitle", "곰돌이 키링 열쇠");
+  await page.click("#pSubmit");
+  await page.waitForTimeout(1200);
+  await page.click('#tabs button[data-s="s-me"]');
+  await page.locator("#myList .row", { hasText: "곰돌이 키링 열쇠" }).click();
+  await expect(page.locator("#sheetRoot")).toContainText("찾는 범위");
+  await expect(page.locator("#sheetRoot")).toContainText("넓게 · 3km");
+});
+
+test("찾는 범위를 바꾸면 작은 지도의 원과 '걸어서 약 N분' 안내가 바뀐다", async ({ page }) => {
+  const errors = await openDemo(page);
+  await page.click("#dialBtn"); await page.click("#fabLost");
+  const mapBox = page.locator("#pRangeMap");
+  await expect(mapBox.locator("path.leaflet-interactive")).toHaveCount(1, { timeout: 5000 });
+  await expect(page.locator("#prWalk")).toContainText("1km · 걸어서 약 15분");
+  // 원이 작은 지도 안에 들어와 보이는지 (지도가 원에 맞춰짐)
+  const fits = () => mapBox.evaluate(box => { const b = box.getBoundingClientRect(), c = box.querySelector("path.leaflet-interactive").getBoundingClientRect();
+    return c.width > 40 && c.left >= b.left - 2 && c.right <= b.right + 2 && c.top >= b.top - 2 && c.bottom <= b.bottom + 2; });
+  await expect.poll(fits).toBe(true);
+  await page.locator('#pr .chip[data-v="300"]').click();
+  await expect(page.locator("#prWalk")).toContainText("300m · 걸어서 약 5분");
+  await expect(mapBox.locator("path.leaflet-interactive")).toHaveCount(1);
+  await expect.poll(fits).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("분실핑 상세에 찾는 범위 지도가 보이고, 분실 카드로 넘기면 큰 지도에 범위 원이 그려진다", async ({ page }) => {
+  await openDemo(page);
+  await page.click('#tabs button[data-s="s-feed"]');
+  await page.locator("#feedList").getByText("갈색 가죽 반지갑").click();
+  await expect(page.locator("#dRangeMap path.leaflet-interactive")).toHaveCount(1, { timeout: 5000 });
+  await expect(page.locator("#sheetRoot")).toContainText("기본 범위");
+  await page.locator("#veil .close").click();
+  await page.click('#tabs button[data-s="s-map"]');
+  const idx = await page.locator("#cards .mini[data-id]").evaluateAll(els => els.findIndex((e, i) => i > 0 && e.querySelector(".tag.lost, .lost")));
+  test.skip(idx < 1, "두 번째 이후에 분실 카드가 없음");
+  await page.locator("#cards").evaluate((el, i) => { const c = el.querySelectorAll(".mini[data-id]")[i]; el.scrollTo({ left: c.offsetLeft - (el.clientWidth - c.offsetWidth) / 2 }); }, idx);
+  await expect(page.locator("#map path.leaflet-interactive")).toHaveCount(1, { timeout: 5000 });
+});
