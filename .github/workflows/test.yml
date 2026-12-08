@@ -1,0 +1,30 @@
+# 찾아PING 자동 점검 — push·PR마다 데모 모드 테스트와 배포 전 점검을 돌린다.
+# 실제 사이트 배포(GitHub Pages)와는 별개이며, 실패해도 사이트는 바뀌지 않는다. 운영 서버에 접속하지 않는다.
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run check
+      - run: npm test
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 7
