@@ -1,0 +1,44 @@
+{
+  "about": "예시 평가 세트(가상 데이터, 사진 없음). 실제 평가는 eval/cases/에 사진이 있는 세트를 추가해서 쓴다. 형식은 eval/README.md 참고.",
+  "match": [
+    { "id": "wallet-near", "note": "같은 갈색 지갑, 300m·2시간 뒤 목격 + 다른 색 지갑",
+      "query": { "type": "lost", "category": "지갑", "color": "갈색", "title": "갈색 가죽 반지갑", "description": "카드 3장, 모서리 해짐" },
+      "candidates": [
+        { "label": "same", "type": "sight", "category": "지갑", "color": "갈색", "title": "벤치 위 갈색 지갑", "description": "모서리가 해진 가죽 지갑", "dist_m": 300, "hours_after": 2 },
+        { "label": "diff", "type": "sight", "category": "지갑", "color": "검정", "title": "검은 장지갑", "description": "새것 같은 장지갑", "dist_m": 200, "hours_after": 1 }
+      ] },
+    { "id": "dog-far", "note": "반려동물은 5km까지 후보. 3km 떨어진 흰 강아지 + 흰 고양이",
+      "query": { "type": "lost", "category": "강아지", "color": "흰색", "title": "흰색 말티즈 콩이", "description": "빨간 목줄" },
+      "candidates": [
+        { "label": "same", "type": "sight", "category": "강아지", "color": "흰색", "title": "빨간 목줄 흰 강아지", "description": "편의점 앞을 서성임", "dist_m": 3000, "hours_after": 20 },
+        { "label": "diff", "type": "sight", "category": "고양이", "color": "흰색", "title": "흰 고양이", "description": "", "dist_m": 800, "hours_after": 5 }
+      ] },
+    { "id": "airpods-edge", "note": "물건은 2km 넘으면 후보에서 빠짐 → 같은 물건이어도 놓치는 한계 사례",
+      "query": { "type": "lost", "category": "이어폰", "color": "흰색", "title": "에어팟 프로 케이스", "description": "스티커 붙어 있음" },
+      "candidates": [
+        { "label": "same", "type": "sight", "category": "이어폰", "color": "흰색", "title": "스티커 붙은 에어팟 케이스", "description": "", "dist_m": 2300, "hours_after": 3 },
+        { "label": "diff", "type": "sight", "category": "이어폰", "color": "흰색", "title": "버즈 케이스", "description": "", "dist_m": 400, "hours_after": 2 }
+      ] },
+    { "id": "umbrella-time", "note": "잃어버리기 3일 전 목격은 제외되어야 함",
+      "query": { "type": "lost", "category": "우산", "color": "남색", "title": "남색 장우산", "description": "손잡이 나무" },
+      "candidates": [
+        { "label": "diff", "type": "sight", "category": "우산", "color": "남색", "title": "남색 장우산", "description": "", "dist_m": 150, "hours_after": -72 },
+        { "label": "same", "type": "sight", "category": "우산", "color": "남색", "title": "나무 손잡이 남색 우산", "description": "", "dist_m": 500, "hours_after": 30 }
+      ] },
+    { "id": "pouch-other", "note": "분류가 엇갈린 경우(가방 vs 기타)",
+      "query": { "type": "sight", "category": "기타", "color": "분홍", "title": "분홍 파우치", "description": "지퍼 고리에 곰 인형" },
+      "candidates": [
+        { "label": "same", "type": "lost", "category": "가방", "color": "분홍", "title": "분홍색 미니 파우치", "description": "곰 인형 키링", "dist_m": 250, "hours_before": 4 },
+        { "label": "diff", "type": "lost", "category": "가방", "color": "검정", "title": "검정 백팩", "description": "", "dist_m": 100, "hours_before": 6 }
+      ] },
+    { "id": "phone-late", "note": "열흘 뒤 목격(시간 점수 낮음)",
+      "query": { "type": "lost", "category": "휴대폰", "color": "검정", "title": "검정 아이폰", "description": "투명 케이스, 액정 금" },
+      "candidates": [
+        { "label": "same", "type": "sight", "category": "휴대폰", "color": "검정", "title": "액정 깨진 검정 폰", "description": "투명 케이스", "dist_m": 600, "hours_after": 240 },
+        { "label": "diff", "type": "sight", "category": "휴대폰", "color": "흰색", "title": "흰 갤럭시", "description": "", "dist_m": 300, "hours_after": 5 }
+      ] }
+  ],
+  "analyze": [
+    { "id": "wallet-photo", "photo": "../tests/fixtures/wallet.jpg", "type": "sight", "expect": { "category": "지갑", "color": "갈색" } }
+  ]
+}

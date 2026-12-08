@@ -1,0 +1,17 @@
+{
+  "name": "chajaping",
+  "private": true,
+  "description": "찾아PING 개발용 도구(테스트·점검·평가). 앱 자체는 빌드 없이 정적 파일로 동작하며 이 파일과 무관합니다.",
+  "type": "module",
+  "scripts": {
+    "serve": "node tests/serve.mjs",
+    "test": "playwright test",
+    "check": "node scripts/predeploy-check.mjs",
+    "eval:rules": "node eval/run-eval.mjs --mode rules",
+    "eval:gemini": "node eval/run-eval.mjs --mode gemini"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "leaflet": "1.9.4"
+  }
+}
