@@ -44,6 +44,7 @@ img{display:block;max-width:100%}
 .top{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-4) var(--sp-4) var(--sp-3)}
 .brand{display:flex;align-items:center;gap:6px;font-size:26px;font-weight:800;letter-spacing:-.04em;white-space:nowrap;line-height:1}
 .brand b{color:var(--primary);font-weight:800}
+.brand .wordmark{display:block;height:26px;width:auto} /* 로고 글자: 티머니 둥근바람 ExtraBold, 자간 -3% (SVG로 변환, 폰트 파일 미배포) */
 .icon-btn{position:relative;flex:none;width:44px;height:44px;border-radius:var(--r-btn);border:0;background:var(--bg-subtle);display:grid;place-items:center;color:var(--text)}
 .badge{position:absolute;top:6px;right:6px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--primary);color:var(--text);font-size:10.5px;font-weight:700;display:grid;place-items:center}
 .search-row{padding:0 var(--sp-4) var(--sp-3)}
