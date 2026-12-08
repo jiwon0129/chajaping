@@ -32,6 +32,7 @@
     return {
       engine: "kakao",
       setView: (ll, z) => { if (z != null) map.setLevel(lv(z)); map.setCenter(LL(ll[0], ll[1])); },
+      panTo: ll => map.panTo(LL(ll[0], ll[1])),
       getCenter: () => { const c = map.getCenter(); return { lat: c.getLat(), lng: c.getLng() }; },
       onMoveEnd: fn => K.event.addListener(map, "idle", fn),
       relayout: () => map.relayout(),
@@ -84,6 +85,7 @@
     return {
       engine: "leaflet",
       setView: (ll, z) => map.setView(ll, z ?? map.getZoom()),
+      panTo: ll => map.panTo(ll, { animate: true, duration: 0.35 }),
       getCenter: () => { const c = map.getCenter(); return { lat: c.lat, lng: c.lng }; },
       onMoveEnd: fn => map.on("moveend", fn),
       relayout: () => map.invalidateSize(),

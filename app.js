@@ -39,9 +39,14 @@ function ago(t) {
 }
 const won = n => Number(n || 0).toLocaleString("ko-KR") + "원";
 let toastT;
-function toast(msg, ms = 2600) {
+function toast(msg, ms = 2600, action) {
   document.querySelectorAll(".toast").forEach(t => t.remove());
   const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t);
+  if (action) { // 예: { label: "되돌리기", run: () => … }
+    t.classList.add("has-act"); ms = Math.max(ms, 6000);
+    const b = document.createElement("button"); b.type = "button"; b.textContent = action.label;
+    b.addEventListener("click", () => { t.remove(); action.run(); }); t.appendChild(b);
+  }
   clearTimeout(toastT); toastT = setTimeout(() => t.remove(), ms);
 }
 const byId = id => state.pings.find(p => p.id === id);
@@ -87,7 +92,12 @@ function liveApi() {
     async create(row) { const { data, error } = await sb.from("pings").insert(row).select().single(); if (error) throw error; return data; },
     async update(id, patch) { const { error } = await sb.from("pings").update(patch).eq("id", id); if (error) throw error; },
     async remove(id) { const { error } = await sb.from("pings").delete().eq("id", id); if (error) throw error; },
-    async analyze(b64, type) { const { data, error } = await sb.functions.invoke("ai", { body: { action: "analyze", image: b64, type } }); if (error || data?.error) throw new Error(data?.error || error.message); return data; },
+    async analyze(b64, type) {
+      const { data, error } = await sb.functions.invoke("ai", { body: { action: "analyze", image: b64, type } });
+      if (data?.error) throw new Error(data.error);
+      if (error) { let msg = error.message; try { const body = await error.context?.json?.(); if (body?.error) msg = body.error; } catch { /* 본문 없음 */ } throw new Error(msg); }
+      return data;
+    },
     async match(id) { const { data, error } = await sb.functions.invoke("ai", { body: { action: "match", ping_id: id } }); if (error || data?.error) throw new Error(data?.error || error.message); return data; },
     async verdict(id, v) { const { error } = await sb.from("matches").update({ verdict: v, verdict_by: state.me.id }).eq("id", id); if (error) throw error; },
     async messages(mid) { const { data } = await sb.from("messages").select("*").eq("match_id", mid).order("created_at"); return data || []; },
@@ -146,20 +156,27 @@ function demoApi() {
 const api = LIVE ? liveApi() : demoApi();
 
 /* ---------------- map ---------------- */
-let map, layer, meMarker, routeLayer;
+let map, layer, meMarker, routeLayer, cardPan = false;
 async function initMap() {
   map = await MapKit.create("map", CENTER, 16);
   layer = map.group();
   document.body.dataset.map = map.engine;
-  map.onMoveEnd(() => { if (!state.pos) renderCards(); });
+  map.onMoveEnd(() => { if (cardPan) { cardPan = false; return; } if (!state.pos) renderCards(); });
 }
 function pinHtml(p) {
   const img = safeUrl(p.photo_url);
-  return `<div class="pin ${p.type}${p.is_demo ? " demo" : ""}" aria-label="${p.type === "lost" ? "분실핑" : "목격핑"}"><div class="c">${img ? `<img src="${esc(img)}" alt="">` : `<span>${typeIcon(p.type)}</span>`}</div>${p.type === "sight" ? '<div class="t"></div>' : ""}</div>`;
+  return `<div class="pin ${p.type}${p.is_demo ? " demo" : ""}" data-pin="${esc(p.id)}" aria-label="${p.type === "lost" ? "분실핑" : "목격핑"}"><div class="c">${img ? `<img src="${esc(img)}" alt="">` : `<span>${typeIcon(p.type)}</span>`}</div>${p.type === "sight" ? '<div class="t"></div>' : ""}</div>`;
 }
+// 목격핑은 올린 사람만 상태를 바꿀 수 있어서(RLS), 분실한 분이 "이 목격핑 덕분에 찾았어요"를 고르면
+// 그 매칭을 '맞아요'로 기록하고, 분실핑이 해결 상태인 동안 목격핑을 지도에서 숨긴다. 분실핑을 다시 열면 다시 보인다.
+function returnedBy(p) {
+  if (p.type !== "sight") return null;
+  return state.matches.find(m => m.sight_id === p.id && m.verdict === "correct" && byId(m.lost_id)?.status === "resolved") || null;
+}
+const isOpen = p => p.status === "open" && !returnedBy(p);
 function visible() {
   const f = state.filter, since = f.days ? Date.now() - f.days * 864e5 : 0;
-  return state.pings.filter(p => p.status === "open"
+  return state.pings.filter(p => isOpen(p)
     && (f.type === "all" || p.type === f.type)
     && (!f.cats.size || f.cats.has(p.category))
     && (!f.colors.size || f.colors.has(p.color))
@@ -179,6 +196,21 @@ function renderCards() {
       <div style="overflow:hidden;flex:1"><div class="tags">${typeTag(p.type)}${p.reward ? `<span class="tag gold">사례금 ${won(p.reward)}</span>` : ""}${p.is_demo ? '<span class="tag demo">예시</span>' : ""}</div>
       <h4>${esc(p.title || p.category)}</h4><div class="meta">${esc(p.place_label ? p.place_label + " · " : "")}${dist(p)} · ${ago(p.created_at)}</div></div></button>`).join("")
     : `<div class="mini" style="justify-content:center"><span class="meta">조건에 맞는 핑이 없어요</span></div>`;
+  state.cardFocus = list[0]?.p.id || null; // 첫 카드는 이미 기준 위치 근처라 지도를 옮기지 않는다
+  document.querySelectorAll(".pin.sel[data-pin]").forEach(x => x.classList.remove("sel"));
+}
+// 아래 카드를 옆으로 넘기면, 가운데에 온 카드의 핑 위치로 지도를 옮기고 그 핀을 강조한다.
+function focusCenterCard() {
+  const box = $("#cards"), cards = [...box.querySelectorAll(".mini[data-id]")]; if (!cards.length || !map) return;
+  const mid = box.getBoundingClientRect().left + box.clientWidth / 2;
+  const c = cards.reduce((a, b) => Math.abs(b.getBoundingClientRect().left + b.offsetWidth / 2 - mid) < Math.abs(a.getBoundingClientRect().left + a.offsetWidth / 2 - mid) ? b : a);
+  if (c.dataset.id === state.cardFocus) return;
+  const p = byId(c.dataset.id); if (!p) return;
+  state.cardFocus = p.id;
+  document.querySelectorAll(".pin.sel[data-pin]").forEach(x => x.classList.remove("sel"));
+  document.querySelector(`.pin[data-pin="${CSS.escape(p.id)}"]`)?.classList.add("sel");
+  cardPan = true; map.panTo([p.lat, p.lng]); setTimeout(() => { cardPan = false; }, 1500); // 지도가 안 움직여 이벤트가 없을 때 대비
+  api.log("card_swipe", { type: p.type });
 }
 function thumb(p, size) {
   const img = safeUrl(p.photo_url), st = size ? `style="width:${size}px;height:${size}px"` : "";
@@ -264,12 +296,17 @@ function renderPost() {
   s.querySelector("#pSearch").onclick = () => { sync(); closeSheet();
     openSearch({ title: lost ? "어디서 잃어버렸나요?" : "어디서 봤나요?", near: d, onPick: pl => { d.lat = pl.lat; d.lng = pl.lng; d.place = pl.name; renderPost(); }, onCancel: renderPost }); };
   s.querySelector("#pSubmit").onclick = () => { sync(); submitPost(s.querySelector("#pSubmit")); };
+  s.querySelector("#aiRetry")?.addEventListener("click", () => { sync(); runAnalyze(true); });
 }
 function aiBoxHtml() {
   const d = draft;
   if (d.analyzing) return `<div class="ai-box"><div class="hd"><span class="spin"></span>AI가 사진을 보고 있어요</div>종류·색·특징을 찾는 중이에요. 몇 초 걸려요.</div>`;
   if (!d.ai) return "";
-  if (d.ai.error) return `<div class="warn">${icon("triangle-alert", 18)}<span>AI 분석 실패: ${esc(d.ai.error)} — 직접 입력해주세요</span></div>`;
+  if (d.ai.error) {
+    const busy = /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|quota/i.test(d.ai.error);
+    return `<div class="warn">${icon("triangle-alert", 18)}<span>${busy ? "AI가 잠시 바빠요. 조금 뒤에 다시 분석하거나 직접 입력해주세요." : "AI가 사진을 분석하지 못했어요. 다시 시도하거나 직접 입력해주세요."}</span></div>
+      <button class="btn soft" id="aiRetry" style="margin-top:8px">${icon("rotate-ccw", 18)}다시 분석하기</button>`;
+  }
   if (d.ai.demo) return `<div class="ai-box"><div class="hd">${icon("sparkles", 16)}데모 모드</div>실제 AI 분석은 꺼져 있어요. Supabase 연결 후 동작해요.</div>`;
   return `<div class="ai-box"><div class="hd">${icon("sparkles", 16)}AI가 사진을 보고 채웠어요<small>틀리면 고쳐주세요</small></div><b style="color:var(--text)">${esc(d.ai.title)}</b> — ${esc(d.ai.description)}${(d.ai.features || []).length ? `<br><small>특징: ${esc(d.ai.features.join(", "))}</small>` : ""}</div>
     ${d.ai.privacy_warning ? `<div class="warn">${icon("triangle-alert", 18)}<span>개인정보가 보일 수 있어요: ${esc(d.ai.privacy_warning)}. 다시 찍는 걸 권장해요.</span></div>` : ""}`;
@@ -280,17 +317,22 @@ $("#fileInput").addEventListener("change", async e => {
     const { blob, dataUrl } = await compress(file);
     Object.assign(draft, { photoBlob: blob, photoUrl: dataUrl, b64: dataUrl.split(",")[1], analyzing: true, ai: null });
     renderPost();
-    const t0 = performance.now();
-    try {
-      const ai = await api.analyze(draft.b64, draft.type);
-      draft.ai = ai;
-      if (!ai.demo) { draft.category = ai.category; draft.color = ai.color; if (!draft.title) draft.title = ai.title || ""; }
-      api.log("ai_analyze", { ms: Math.round(performance.now() - t0), category: ai.category, color: ai.color, confidence: ai.confidence, privacy: !!ai.privacy_warning });
-    } catch (err) { draft.ai = { error: err.message }; api.log("ai_analyze_fail", { error: err.message }); }
-    draft.analyzing = false;
-    if ($("#veil")) renderPost();
+    await runAnalyze();
   } catch { toast("이 사진은 열 수 없어요. 다른 사진을 골라주세요"); }
 });
+async function runAnalyze(retry) {
+  const d = draft; if (!d?.b64) return;
+  d.analyzing = true; d.ai = null; if ($("#veil")) renderPost();
+  const t0 = performance.now();
+  try {
+    const ai = await api.analyze(d.b64, d.type);
+    d.ai = ai;
+    if (!ai.demo) { d.category = ai.category; d.color = ai.color; if (!d.title) d.title = ai.title || ""; }
+    api.log("ai_analyze", { ms: Math.round(performance.now() - t0), category: ai.category, color: ai.color, confidence: ai.confidence, privacy: !!ai.privacy_warning, retry: !!retry });
+  } catch (err) { d.ai = { error: err.message }; api.log("ai_analyze_fail", { error: String(err.message).slice(0, 200), retry: !!retry }); }
+  d.analyzing = false;
+  if (draft === d && $("#veil")) renderPost();
+}
 function compress(file) {
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(file), img = new Image();
@@ -374,10 +416,14 @@ function openDetail(id) {
     <h3 style="font-size:19px;font-weight:700;margin-top:24px;justify-content:space-between">AI 매칭 ${ms.length}건${ms.length ? '<small class="meta" style="font-weight:500">유사도 높은 순</small>' : ""}</h3>
     <div id="dMatches">${ms.length ? ms.map(m => matchRow(m, p)).join("") : `<div class="meta">아직 매칭된 ${p.type === "lost" ? "목격핑" : "분실핑"}이 없어요.</div>`}</div>
     ${!own ? `<button class="btn ${p.type === "lost" ? "sight" : "lost"}" id="dHelp">${p.type === "lost" ? `${icon("camera", 22)}이거 본 것 같아요` : `${icon("search", 20)}내 물건 같아요`}</button>` : ""}
-    ${own ? `<div class="btns">${p.status === "open" ? `<button class="btn" id="dDone">${icon("circle-check", 20)}찾았어요</button>` : ""}<button class="btn ghost" id="dDel">${icon("trash-2", 18)}삭제</button></div>` : ""}`);
+    ${returnedBy(p) ? `<div class="ai-box"><div class="hd">${icon("party-popper", 16)}주인이 찾았어요</div>분실한 분이 이 목격핑 덕분에 찾았다고 알려줬어요. 지도에서는 숨겨졌어요.</div>` : ""}
+    ${own ? `<div class="btns">${p.status === "open"
+      ? `<button class="btn" id="dDone">${icon("circle-check", 20)}${p.type === "lost" ? "찾았어요" : "주인에게 전달했어요"}</button>`
+      : `<button class="btn soft" id="dReopen">${icon("rotate-ccw", 18)}다시 열기</button>`}<button class="btn ghost" id="dDel">${icon("trash-2", 18)}삭제</button></div>` : ""}`);
   s.querySelector("#dRoute")?.addEventListener("click", () => { closeSheet(); showRoute(p); });
   s.querySelector("#dHelp")?.addEventListener("click", () => { const t = p.type === "lost" ? "sight" : "lost"; draft = newDraft(t); draft.category = p.category; draft.color = p.color || ""; openPost(t); });
-  s.querySelector("#dDone")?.addEventListener("click", async () => { await api.update(p.id, { status: "resolved" }); p.status = "resolved"; api.log("resolved", { type: p.type, reward: p.reward }); closeSheet(); renderAll(); toast("축하해요! 해결로 표시했어요"); });
+  s.querySelector("#dDone")?.addEventListener("click", () => (p.type === "lost" ? askHowFound(p) : resolvePing(p, null)));
+  s.querySelector("#dReopen")?.addEventListener("click", () => reopenPing(p));
   s.querySelector("#dDel")?.addEventListener("click", async e => {
     if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "한 번 더 누르면 삭제"; return; }
     await api.remove(p.id); state.pings = state.pings.filter(x => x.id !== p.id); closeSheet(); renderAll(); toast("삭제했어요");
@@ -389,6 +435,35 @@ function openDetail(id) {
     if (b.dataset.act === "chat") openChat(m);
     if (b.dataset.act === "yes" || b.dataset.act === "no") setVerdict(m, b.dataset.act === "yes" ? "correct" : "wrong", () => openDetail(p.id));
   });
+}
+/* 해결·되돌리기 */
+function askHowFound(p) {
+  const ms = matchesOf(p).filter(m => m.verdict !== "wrong" && byId(m.sight_id));
+  if (!ms.length) return resolvePing(p, null);
+  const s = sheet(`<h3>어떻게 찾았나요?</h3>
+    <p class="meta" style="margin:4px 0 12px">목격핑 덕분에 찾았다면 골라주세요. 그 목격핑도 지도에서 함께 정리돼요.</p>
+    ${ms.map(m => { const o = byId(m.sight_id); return `<button class="row" data-found="${esc(m.id)}">${thumb(o, 48)}<div class="grow"><h4 style="margin:0">${esc(o.title || o.category)}</h4><div class="meta">${esc(o.nickname)} · AI 유사도 ${Math.round(m.score)}</div></div>${icon("chevron-right", 18)}</button>`; }).join("")}
+    <button class="btn ghost" data-found="none">${icon("circle-check", 18)}다른 방법으로 찾았어요</button>`);
+  s.addEventListener("click", e => {
+    const b = e.target.closest("[data-found]"); if (!b) return;
+    resolvePing(p, b.dataset.found === "none" ? null : state.matches.find(m => m.id === b.dataset.found));
+  });
+}
+async function resolvePing(p, viaMatch) {
+  try {
+    if (viaMatch && viaMatch.verdict !== "correct") { await api.verdict(viaMatch.id, "correct"); viaMatch.verdict = "correct"; }
+    await api.update(p.id, { status: "resolved" }); p.status = "resolved";
+    api.log("resolved", { type: p.type, reward: p.reward, via_match: viaMatch?.id || null, score: viaMatch?.score ?? null });
+    closeSheet(); renderAll();
+    toast(p.type === "lost" ? "축하해요! 찾은 걸로 표시했어요" : "고마워요! 전달 완료로 표시했어요", 6000, { label: "되돌리기", run: () => reopenPing(p, true) });
+  } catch (e) { toast("저장 실패: " + e.message); }
+}
+async function reopenPing(p, undo) {
+  try {
+    await api.update(p.id, { status: "open" }); p.status = "open";
+    api.log("reopened", { type: p.type, undo: !!undo });
+    closeSheet(); renderAll(); toast("다시 열었어요. 지도에 다시 보여요");
+  } catch (e) { toast("저장 실패: " + e.message); }
 }
 function matchRow(m, base) {
   const otherId = m.lost_id === base.id ? m.sight_id : m.lost_id, o = byId(otherId); if (!o) return "";
@@ -528,7 +603,7 @@ async function renderMe() {
   $("#nickInput").value = state.me.nick;
   const my = state.pings.filter(mine), mm = myMatches();
   $("#myStats").innerHTML = `<div><b>${my.length}</b><span>내 핑</span></div><div><b>${my.filter(p => p.type === "sight").length}</b><span>목격 제보</span></div><div><b>${mm.length}</b><span>AI 매칭</span></div>`;
-  $("#myList").innerHTML = my.length ? my.map(p => `<button class="row" data-p="${esc(p.id)}">${thumb(p)}<div class="grow"><div class="tags">${typeTag(p.type)}${p.status === "resolved" ? '<span class="tag done">해결</span>' : ""}</div><h4>${esc(p.title)}</h4><div class="meta">${ago(p.created_at)} · 매칭 ${matchesOf(p).length}</div></div></button>`).join("") : `<div class="meta">아직 올린 핑이 없어요.</div>`;
+  $("#myList").innerHTML = my.length ? my.map(p => `<button class="row" data-p="${esc(p.id)}">${thumb(p)}<div class="grow"><div class="tags">${typeTag(p.type)}${p.status === "resolved" ? '<span class="tag done">해결</span>' : returnedBy(p) ? '<span class="tag done">주인 찾음</span>' : ""}</div><h4>${esc(p.title)}</h4><div class="meta">${ago(p.created_at)} · 매칭 ${matchesOf(p).length}</div></div></button>`).join("") : `<div class="meta">아직 올린 핑이 없어요.</div>`;
   const r = await api.ranking();
   $("#rankList").innerHTML = r.length ? r.slice(0, 10).map((x, i) => `<div class="row"${x.nickname === state.me.nick ? ' style="border-color:var(--primary)"' : ""}><span class="rank${i < 3 ? " top" : ""}">${i + 1}</span><div class="grow"><h4 style="margin:0">${esc(x.nickname)}</h4></div><div class="meta">목격 ${x.sightings} · 전체 ${x.total}</div></div>`).join("") : `<div class="meta">첫 번째 파인더가 되어보세요!</div>`;
 }
@@ -551,7 +626,7 @@ function spHint() {
   return `<div class="meta" style="padding:6px 2px">건물 이름, 가게, 주소로 검색할 수 있어요.</div>` +
     (state.pos ? `<button class="place" data-i="here"><span class="ic-wrap">${icon("locate-fixed", 18)}</span><span style="flex:1;overflow:hidden"><b>현재 위치</b><small>${esc(state.placeLabel || "내 위치")}</small></span></button>` : "");
 }
-const nearCount = pl => state.pings.filter(p => p.status === "open" && km(pl, p) <= .3).length;
+const nearCount = pl => state.pings.filter(p => isOpen(p) && km(pl, p) <= .3).length;
 async function runSearch(q) {
   const seq = ++spSeq;
   if (!q.trim()) { $("#spList").innerHTML = spHint(); return; }
@@ -632,6 +707,8 @@ const handlers = {
   $("#fabSight").onclick = () => { setDial(false); api.log("dial_pick", { type: "sight" }); openPost("sight"); };
   $("#fabLost").onclick = () => { setDial(false); api.log("dial_pick", { type: "lost" }); openPost("lost"); };
   $("#bellBtn").onclick = openBell;
+  let cardT;
+  $("#cards").addEventListener("scroll", () => { clearTimeout(cardT); cardT = setTimeout(focusCenterCard, 140); }, { passive: true });
   $("#cards").addEventListener("click", e => { const b = e.target.closest(".mini[data-id]"); if (!b) return; const p = byId(b.dataset.id); map.setView([p.lat, p.lng], 18); openDetail(p.id); });
   $("#feedList").addEventListener("click", e => { const b = e.target.closest(".row"); if (b) openDetail(b.dataset.p); });
   $("#myList").addEventListener("click", e => { const b = e.target.closest(".row"); if (b) openDetail(b.dataset.p); });
