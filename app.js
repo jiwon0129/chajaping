@@ -328,6 +328,7 @@ function renderPost() {
     const prev = rangePreview(s.querySelector("#pRangeMap"), [d.lat, d.lng], +d.radius);
     s.querySelector("#pr").addEventListener("click", async e => { if (!e.target.closest(".chip")) return; s.querySelector("#prWalk").textContent = walkLabel(+d.radius); (await prev)?.set(+d.radius); });
   }
+  if (lost) tip("reward", s.querySelector("#pReward"), "사례금은 선택이에요", `<p>사례금을 걸어 두면 본 사람이 더 적극적으로 핑을 올려 줘요.</p><p class="mut">물건을 찾은 뒤 채팅에서 전달해요. 지금은 실제 결제가 아닌 시뮬레이션이에요.</p>`);
   const sync = () => { d.title = s.querySelector("#pTitle").value; d.description = s.querySelector("#pDesc").value; if (lost) { d.whenLocal = s.querySelector("#pWhen").value; d.reward = s.querySelector("#pReward").value.replace(/\D/g, ""); } };
   s.addEventListener("input", sync);
   s.querySelector("#pPick").onclick = () => { sync(); closeSheet(); startPicker(d); };
@@ -427,6 +428,7 @@ async function submitPost(btn) {
       state.matches = await api.matches(); renderAll();
       const best = matchesOf(p)[0];
       if (r.matches.length && best) showIsland(best);
+      if (!(r.matches.length && best)) tip("alert", $("#bellBtn"), "매칭되면 여기로 알려드려요", `<p>비슷한 ${lost ? "목격핑" : "분실핑"}이 새로 올라와 AI가 매칭하면, 이 종과 화면 위 알림으로 알려드려요. 매칭된 상대와는 <b>채팅</b> 탭에서 바로 대화할 수 있어요.</p><p class="mut">지금은 이 페이지가 열려 있을 때 알림이 와요. 가끔 들어와 종을 확인해 주세요.</p>`, { wait: 1500 });
       else toast(r.matches.length ? `비슷한 ${lost ? "목격핑" : "분실핑"} ${r.matches.length}건을 찾았어요. 종 아이콘을 확인해보세요` : `아직 비슷한 핑이 없어요. 새로 올라오면 다시 비교해요`, 4000);
     } catch (err) { toast("매칭 중 오류: " + err.message, 4000); }
   } catch (err) { btn.disabled = false; btn.textContent = "다시 시도"; toast("등록 실패: " + err.message, 4000); }
@@ -461,6 +463,7 @@ function openDetail(id) {
       ? `<button class="btn" id="dDone">${icon("circle-check", 20)}${p.type === "lost" ? "찾았어요" : "주인에게 전달했어요"}</button>`
       : `<button class="btn soft" id="dReopen">${icon("rotate-ccw", 18)}다시 열기</button>`}<button class="btn ghost" id="dDel">${icon("trash-2", 18)}삭제</button></div>` : ""}`);
   s.querySelector("#dRoute")?.addEventListener("click", () => { closeSheet(); showRoute(p); });
+  tip("route", s.querySelector("#dRoute"), "반려동물 이동 경로", `<p>목격핑이 이어질 때마다 시간 순서대로 경로를 그리고, 다음에 있을 만한 곳을 추정해 지도에 보여 줘요.</p>`);
   s.querySelector("#dHelp")?.addEventListener("click", () => { const t = p.type === "lost" ? "sight" : "lost"; draft = newDraft(t); draft.category = p.category; draft.color = p.color || ""; openPost(t); });
   s.querySelector("#dDone")?.addEventListener("click", () => (p.type === "lost" ? askHowFound(p) : resolvePing(p, null)));
   if (p.type === "lost") rangePreview(s.querySelector("#dRangeMap"), [p.lat, p.lng], rangeM(p));
@@ -531,7 +534,7 @@ function showRoute(p) {
   const sights = matchesOf(p).filter(m => m.verdict !== "wrong").map(m => byId(m.sight_id)).filter(Boolean)
     .sort((a, b) => new Date(a.happened_at || a.created_at) - new Date(b.happened_at || b.created_at));
   const pts = [p, ...sights].map(x => [x.lat, x.lng]);
-  routeLayer.polyline(pts, css("--lost"));
+  routeLayer.polyline(pts, css("--lost") || css("--primary-strong")); // --lost·--gold 토큰이 리뉴얼 때 없어져 색이 비던 문제 보완
   sights.forEach((s, i) => routeLayer.overlay(s.lat, s.lng, `<div class="pill route-tag">${i + 1} · ${ago(s.happened_at || s.created_at)}</div>`, { anchor: "below", clickable: false }));
   let center = pts[pts.length - 1], radius = 300, note = "목격 기록이 없어 잃어버린 곳 주변 300m를 표시했어요";
   if (sights.length >= 1) {
@@ -540,7 +543,7 @@ function showRoute(p) {
     radius = Math.max(150, km({ lat: a[0], lng: a[1] }, { lat: b[0], lng: b[1] }) * 1000 * .8);
     note = `최근 목격 ${sights.length}건의 방향을 이어 다음 위치를 단순 추정했어요 (반경 ${Math.round(radius)}m)`;
   }
-  routeLayer.circle(center, radius, css("--gold"));
+  routeLayer.circle(center, radius, css("--gold") || css("--primary"));
   map.fit([...pts, center]);
   api.log("route_view", { ping: p.id, sightings: sights.length });
   toast(note, 5000);
@@ -704,6 +707,78 @@ function clearFocus() { state.focus = null; focusMarker?.remove(); focusMarker =
   });
 }
 
+/* ---------------- 사용법 안내 (처음 접속 시 한 번, 마이 탭에서 다시 보기) ----------------
+   예시 매칭·예시 이동 경로는 화면에만 그렸다가 지운다. DB에는 아무것도 저장하지 않는다(진짜 분실자에게 가짜 알림이 가면 안 되므로). */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const onScreen = id => { if (!$("#" + id).classList.contains("on")) show(id); };
+const unionRect = els => {
+  const rs = els.filter(Boolean).map(e => e.getBoundingClientRect()).filter(r => r.width || r.height);
+  if (!rs.length) return null;
+  const l = Math.min(...rs.map(r => r.left)), t = Math.min(...rs.map(r => r.top)), r = Math.max(...rs.map(r => r.right)), b = Math.max(...rs.map(r => r.bottom));
+  return { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t };
+};
+function tourSteps() {
+  let demoCard = null, demoRoute = null, savedView = null;
+  return [
+    { noCount: true, target: () => null, title: "찾아PING에 오신 걸 환영해요",
+      body: `<p><span class="k-lost">잃어버렸다면</span> 분실핑을, <span class="k-sight">봤다면</span> 사진 한 장으로 목격핑을 올려 주세요. AI가 둘을 이어 드려요.</p><p class="mut">1분이면 끝나는 사용법을 먼저 볼까요?</p>`,
+      nextLabel: "사용법 보기", before: () => onScreen("s-map") },
+    { target: () => $("#cards"), title: "내 주변 핑",
+      body: `<p>가까운 순으로 카드가 보여요. 옆으로 넘기면 지도도 그 핑으로 따라가요.</p><p class="mut">주황 핀은 분실핑, 청록 핀은 목격핑이에요.</p>`,
+      before: () => onScreen("s-map") },
+    { target: () => $(".map-top"), title: "필터로 골라 보기",
+      body: `<p><b>분실 / 목격</b>을 눌러 한쪽만 볼 수 있어요.</p><p>왼쪽 <b>필터 버튼</b>으로 종류·색·기간을 골라 원하는 핑만 볼 수 있어요.</p>`,
+      before: () => onScreen("s-map") },
+    { target: () => $("#fabs"), title: "핑 올리기", pad: 10, wait: 320,
+      body: `<p><span class="k-lost">잃어버렸어요</span> → 분실핑: 사진, 찾는 범위, 사례금을 정해요.</p><p><span class="k-sight">봤어요</span> → 목격핑: 사진만 찍으면 AI가 종류·색을 채워 줘요.</p>`,
+      before: () => { onScreen("s-map"); setDial(true); }, after: () => setDial(false) },
+    { target: () => demoCard, title: "AI 매칭 알림 → 채팅",
+      body: `<p>목격핑이 올라와 AI가 내 분실핑과 비슷하다고 판단하면 이렇게 알림이 와요.</p><p>유사도와 이유를 확인하고, 채팅으로 만나 사례금까지 전달할 수 있어요.</p><p class="mut">위 화면은 예시예요. 실제로 저장되지 않아요.</p>`,
+      before: () => {
+        onScreen("s-map"); demoCard?.remove();
+        demoCard = document.createElement("div"); demoCard.className = "tour-demo"; demoCard.setAttribute("aria-hidden", "true");
+        demoCard.innerHTML = `<div class="top-row"><div class="th">${icon("camera", 22)}</div><div style="min-width:0;flex:1"><div class="kicker">${icon("sparkles", 12)} 새 AI 매칭 · 유사도 87</div><b>내 분실핑 ‘갈색 반지갑’과 비슷한 목격핑</b></div><span class="ex">예시</span></div>
+          <div class="msgs"><div class="msg">중앙도서관 1층 데스크에 맡겨 뒀어요!</div><div class="msg me">감사해요! 지금 가 볼게요</div><div class="msg reward">사례금 20,000원 전달 완료</div></div>`;
+        $("#app").appendChild(demoCard);
+      },
+      after: () => { demoCard?.remove(); demoCard = null; } },
+    { target: () => unionRect([...document.querySelectorAll(".tour-route-tag, .tour-pin")]) || $("#map"), title: "반려동물 이동 경로", wait: 700, pad: 22,
+      body: `<p>강아지·고양이를 잃어버렸다면, 목격핑이 이어질 때마다 <b>시간 순서대로 경로</b>를 그리고 다음에 있을 만한 곳(원)을 추정해요.</p><p class="mut">분실핑 상세의 ‘이동 경로 보기’ 버튼으로 열 수 있어요. 지금은 예시예요.</p>`,
+      before: () => {
+        onScreen("s-map"); if (!map) return;
+        demoRoute?.clear(); savedView = map.getCenter(); demoRoute = map.group();
+        const c = savedView, P = (dl, dg) => [c.lat + dl, c.lng + dg];
+        const pts = [P(-.0024, -.0028), P(-.0011, -.0009), P(.0003, .0009), P(.0015, .0024)];
+        const est = P(.0021 + .0006, .0031 + .0007);
+        demoRoute.polyline(pts, css("--primary-strong")); demoRoute.circle(est, 160, css("--primary"));
+        demoRoute.overlay(...pts[0], `<div class="tour-pin">${icon("dog", 18)}</div>`, { anchor: "center", clickable: false, z: 8 });
+        ["3시간 전", "2시간 전", "40분 전"].forEach((t, i) => { const q = pts[i + 1];
+          demoRoute.overlay(q[0], q[1], `<div class="tour-dot"></div>`, { anchor: "center", clickable: false, z: 8 });
+          demoRoute.overlay(q[0], q[1], `<div class="tour-route-tag">${i + 1} · ${t}</div>`, { anchor: "below", clickable: false, z: 8 }); });
+        map.fit([...pts, est]);
+      },
+      after: () => { demoRoute?.clear(); demoRoute = null; if (savedView && map) map.setView([savedView.lat, savedView.lng], 17); savedView = null; } },
+    { target: () => unionRect([$("#rankList")?.previousElementSibling, $("#rankList")]), title: "우리 동네 파인더 랭킹", wait: 250,
+      body: `<p>목격핑을 올려 누군가를 도울수록 랭킹이 올라가요. 마이 탭에서 내 핑과 매칭 수도 볼 수 있어요.</p>`,
+      before: async () => { onScreen("s-me"); await renderMe(); $("#rankList").previousElementSibling.scrollIntoView({ block: "start" }); } },
+    { target: () => $("#tourReplay"), title: "언제든 다시 볼 수 있어요", wait: 200,
+      body: `<p>사용법이 기억나지 않으면 마이 탭의 <b>사용법 다시 보기</b>를 눌러 주세요.</p>`,
+      before: () => { onScreen("s-me"); $("#tourReplay").scrollIntoView({ block: "center" }); } },
+  ];
+}
+function startTour(first) {
+  api.log("tour_start", { first });
+  Tour.run(tourSteps(), {
+    doneLabel: "시작하기",
+    onEnd: (reason, step) => {
+      Tour.markSeen(); api.log("tour_end", { reason, step, first });
+      show("s-map"); $("#s-me").scrollTop = 0;
+      if (!state.me.nick) askNick();
+    },
+  });
+}
+const tip = (key, el, title, body, o = {}) => window.Tour && Tour.tip(key, el, title, body, { ...o, onShow: () => api.log("tip_show", { key }) });
+
 /* tabs & wiring */
 function show(id) {
   document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
@@ -749,6 +824,7 @@ const handlers = {
   $("#fabSight").onclick = () => { setDial(false); api.log("dial_pick", { type: "sight" }); openPost("sight"); };
   $("#fabLost").onclick = () => { setDial(false); api.log("dial_pick", { type: "lost" }); openPost("lost"); };
   $("#bellBtn").onclick = openBell;
+  $("#tourReplay").onclick = () => startTour(false);
   let cardT;
   $("#cards").addEventListener("scroll", () => { clearTimeout(cardT); cardT = setTimeout(focusCenterCard, 140); }, { passive: true });
   $("#cards").addEventListener("click", e => { const b = e.target.closest(".mini[data-id]"); if (!b) return; const p = byId(b.dataset.id); map.setView([p.lat, p.lng], 18); openDetail(p.id); });
@@ -768,7 +844,8 @@ const handlers = {
       api.subscribe(handlers);
       api.log("app_open", { live: LIVE, ua: navigator.userAgent.slice(0, 120) });
       renderAll();
-      if (!state.me.nick) askNick();
+      if (!Tour.off() && !Tour.seen()) { await mapReady; await sleep(400); startTour(true); }
+      else if (!state.me.nick) askNick();
     } catch (e) {
       $("#modeBanner").textContent = "서버 연결 실패: " + e.message; $("#modeBanner").classList.remove("hidden");
     }

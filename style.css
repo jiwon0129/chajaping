@@ -263,3 +263,47 @@ textarea.in{min-height:84px;resize:vertical}
 .range-map{height:180px;margin-top:10px;border-radius:var(--r-input);overflow:hidden;border:1px solid var(--border);background:var(--map-bg);position:relative;z-index:0}
 .range-cap{margin-top:6px;font-size:13px;font-weight:600;color:var(--primary-ink)}
 .rng-dot{width:16px;height:16px;border-radius:50%;background:var(--primary);border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+
+/* 사용법 안내(코치마크) — tour.js */
+.tour{position:fixed;inset:0;z-index:4000;cursor:default}
+.tour-hole{position:fixed;border-radius:16px;box-shadow:0 0 0 9999px rgba(26,30,36,.64);outline:3px solid var(--primary);outline-offset:0;transition:left .3s ease,top .3s ease,width .3s ease,height .3s ease;pointer-events:none}
+.tour-hole.none{outline:0;box-shadow:0 0 0 9999px rgba(26,30,36,.64)}
+.tour-card{position:fixed;background:var(--surface);color:var(--text);border-radius:var(--r-card);box-shadow:var(--shadow-pop);padding:14px 16px 14px;outline:0;animation:tourIn .25s ease;word-break:keep-all;transition:left .3s ease,top .3s ease}
+.tour.moving .tour-card{opacity:0}
+.tour-card::before{content:"";position:absolute;left:calc(var(--arrow-x,50%) - 8px);width:16px;height:16px;background:var(--surface);transform:rotate(45deg);border-radius:3px;display:none}
+.tour-card[data-pos="below"]::before{display:block;top:-7px}
+.tour-card[data-pos="above"]::before{display:block;bottom:-7px}
+.tour-head{display:flex;align-items:center;justify-content:space-between;margin:-4px -8px 2px 0}
+.tour-step,.tour-kicker{font-size:13px;font-weight:700;color:var(--primary-ink)}
+.tour-x{width:40px;height:40px;border:0;background:none;border-radius:var(--r-input);display:grid;place-items:center;color:var(--text-2-strong);cursor:pointer}
+.tour-dots{display:flex;gap:4px;margin:0 0 8px}
+.tour-dots i{height:4px;flex:1;border-radius:2px;background:var(--fill)}
+.tour-dots i.on{background:var(--primary)}
+.tour-card h4{margin:0 0 6px;font-size:18px;font-weight:750;line-height:1.35}
+.tour-body{font-size:15px;line-height:1.55;color:var(--text)}
+.tour-body p{margin:0 0 6px}
+.tour-body .mut{color:var(--text-2-strong);font-size:13px}
+.tour-body b{font-weight:700}
+.tour-body .k-lost{color:var(--primary-ink);font-weight:700}
+.tour-body .k-sight{color:var(--secondary-ink);font-weight:700}
+.tour-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px}
+.tour-nav{display:flex;gap:6px;margin-left:auto}
+.tour-skip{border:0;background:none;color:var(--text-2-strong);font:inherit;font-size:14px;font-weight:600;padding:10px 4px;cursor:pointer;min-height:44px}
+.tour-btn{height:44px;border:0;border-radius:var(--r-btn);padding:0 18px;background:var(--primary);color:var(--text);font:inherit;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap}
+.tour-btn.ghost{background:var(--surface);border:1px solid var(--border)}
+@keyframes tourIn{from{opacity:0;transform:translateY(6px)}}
+/* 투어 안의 예시 화면 (저장되지 않음) */
+.tour-demo{position:absolute;left:var(--sp-4);right:var(--sp-4);top:calc(env(safe-area-inset-top) + 12px);z-index:1900;background:var(--surface);border:1px solid var(--ai);border-radius:var(--r-card);box-shadow:var(--shadow-pop);padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.tour-demo .top-row{display:flex;align-items:center;gap:10px}
+.tour-demo .th{width:44px;height:44px;border-radius:12px;background:var(--secondary-soft);color:var(--secondary-ink);display:grid;place-items:center;flex:none}
+.tour-demo .kicker{font-size:12px;font-weight:600;color:var(--ai-ink)}
+.tour-demo b{display:block;font-size:15px;font-weight:700}
+.tour-demo .ex{margin-left:auto;align-self:flex-start;font-size:11px;font-weight:700;color:var(--text-2-strong);background:var(--fill);border-radius:var(--r-tag);padding:2px 6px}
+.tour-demo .msgs{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--divider);padding-top:8px}
+.tour-demo .msg{font-size:13px;padding:8px 12px;max-width:85%}
+.tour-demo .msg.me{align-self:flex-end;background:var(--primary-soft)}
+.tour-demo .msg.reward{align-self:center;background:var(--ai-soft);color:var(--ai-ink);font-weight:600}
+.tour-pin{width:34px;height:34px;border-radius:50%;background:var(--primary);border:3px solid #fff;box-shadow:var(--shadow-float);display:grid;place-items:center;color:var(--text)}
+.tour-dot{width:14px;height:14px;border-radius:50%;background:var(--secondary-strong);border:3px solid #fff;box-shadow:var(--shadow-float)}
+.tour-route-tag{font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px;background:var(--surface);box-shadow:var(--shadow-float);white-space:nowrap}
+.tour-replay{margin-top:var(--sp-4)}
