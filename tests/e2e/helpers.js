@@ -8,8 +8,10 @@ const leafletDir = dirname(require.resolve("leaflet/dist/leaflet.js"));
 const demoConfig = readFileSync(new URL("../fixtures/demo-config.js", import.meta.url), "utf8");
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8ffff3f0005fe02fea7d6a9d40000000049454e44ae426082", "hex");
 
-export async function openDemo(page, { nick = "테스트곰" } = {}) {
+export async function openDemo(page, { nick = "테스트곰", tour = false } = {}) {
   const errors = [];
+  // 사용법 안내(코치마크)는 다른 테스트의 클릭을 가리므로 기본으로 끈다. 안내 자체를 시험할 때만 tour: true
+  if (!tour) await page.addInitScript(() => { try { localStorage.setItem("cp_tour_off", "1"); } catch {} });
   page.on("pageerror", e => errors.push(String(e)));
   page.on("console", m => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
 
@@ -30,6 +32,7 @@ export async function openDemo(page, { nick = "테스트곰" } = {}) {
   });
 
   await page.goto("/index.html");
+  if (tour) return errors;
   const nk = page.locator("#nk");
   if (await nk.isVisible({ timeout: 3000 }).catch(() => false)) {
     await nk.fill(nick);
